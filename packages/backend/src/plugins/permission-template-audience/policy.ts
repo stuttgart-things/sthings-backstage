@@ -51,6 +51,17 @@ export const DEFAULT_PLATFORM_GROUPS = ['group:default/platform-team'];
 export const BETA_TRACK_ANNOTATION =
   'backstage.stuttgart-things.com/beta-track';
 export const BETA_GROUP_PREFIX = 'group:default/beta-';
+
+/**
+ * Unlock roles: a Template annotated `order-role: order-<what>` is also
+ * visible to the members of `group:default/order-<what>` (Zitadel role
+ * `order-<what>`), the role that may order it. They replace the beta tracks
+ * for released order workflows. Like a beta tester, a user with only unlock
+ * roles (no developer group) sees just the templates those roles unlock.
+ */
+export const ORDER_ROLE_ANNOTATION =
+  'backstage.stuttgart-things.com/order-role';
+export const ORDER_ROLE_GROUP_PREFIX = 'group:default/order-';
 export const DEFAULT_DEVELOPER_GROUPS = ['group:default/guests'];
 
 /**
@@ -114,8 +125,9 @@ export const PLATFORM_ONLY_PREFIXES = [
  * user without ownership refs -- gets:
  *
  * - `catalog.entity.read`: every entity except Templates without the audience
- *   annotation -- plus the Templates of their beta tracks; a beta tester
- *   without a developer group sees only those (see BETA_TRACK_ANNOTATION) --
+ *   annotation -- plus the Templates of their beta tracks and unlock roles;
+ *   a user with those but without a developer group sees only them (see
+ *   BETA_TRACK_ANNOTATION, ORDER_ROLE_ANNOTATION) --
  *   and no orders (PRIVATE_RESOURCE_TYPES) but their own and their groups'.
  *   The Create page lists templates through the catalog, and the
  *   scaffolder loads the template for a task with the CALLER's credentials, so
@@ -164,8 +176,17 @@ export class TemplateAudiencePolicy implements PermissionPolicy {
         .filter(ref => ref.startsWith(BETA_GROUP_PREFIX))
         .map(ref => ref.slice(BETA_GROUP_PREFIX.length))
         .filter(Boolean);
+      // the role name: group:default/order-vm -> order-vm
+      const orderRoles = refs
+        .filter(
+          ref =>
+            ref.startsWith(ORDER_ROLE_GROUP_PREFIX) &&
+            ref.length > ORDER_ROLE_GROUP_PREFIX.length,
+        )
+        .map(ref => ref.slice('group:default/'.length));
       const seesDeveloperTemplates =
-        tracks.length === 0 || refs.some(ref => this.developerGroups.has(ref));
+        (tracks.length === 0 && orderRoles.length === 0) ||
+        refs.some(ref => this.developerGroups.has(ref));
       const templates = anyOf(
         { not: catalogConditions.isEntityKind({ kinds: ['Template'] }) },
         ...(seesDeveloperTemplates
@@ -180,6 +201,12 @@ export class TemplateAudiencePolicy implements PermissionPolicy {
           catalogConditions.hasAnnotation({
             annotation: BETA_TRACK_ANNOTATION,
             value: track,
+          }),
+        ),
+        ...orderRoles.map(role =>
+          catalogConditions.hasAnnotation({
+            annotation: ORDER_ROLE_ANNOTATION,
+            value: role,
           }),
         ),
       );

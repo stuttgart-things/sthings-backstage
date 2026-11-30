@@ -36,6 +36,9 @@ export const DEFAULT_ROLE_GROUPS: Record<string, string> = {
  *   one template track (the permission policy shows that track's templates).
  * - `backstage-team-<team>` -> `group:default/<team>`: a team that can own
  *   ordered resources.
+ * - `order-<what>` -> `group:default/order-<what>`: an unlock role -- it may
+ *   order what the templates annotated `order-role: order-<what>` order (the
+ *   permission policy shows them). It never owns orders.
  */
 export const ROLE_GROUP_PREFIXES: ReadonlyArray<{
   rolePrefix: string;
@@ -43,6 +46,7 @@ export const ROLE_GROUP_PREFIXES: ReadonlyArray<{
 }> = [
   { rolePrefix: 'backstage-beta-', groupPrefix: 'group:default/beta-' },
   { rolePrefix: 'backstage-team-', groupPrefix: 'group:default/' },
+  { rolePrefix: 'order-', groupPrefix: 'group:default/order-' },
 ];
 
 // Backstage entity names: letters, digits, '-', '_', '.', at most 63 chars,

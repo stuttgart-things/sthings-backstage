@@ -323,6 +323,14 @@ describe('groupForRole', () => {
     );
   });
 
+  it('maps the unlock roles order-<what>', () => {
+    expect(groupForRole('order-vm')).toBe('group:default/order-vm');
+    expect(groupForRole('order-service-repo')).toBe(
+      'group:default/order-service-repo',
+    );
+    expect(groupForRole('order-')).toBeUndefined();
+  });
+
   it('grants nothing for unknown, empty or invalid names', () => {
     expect(groupForRole('some-other-role')).toBeUndefined();
     expect(groupForRole('backstage-beta-')).toBeUndefined();

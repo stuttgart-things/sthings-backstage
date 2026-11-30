@@ -88,6 +88,26 @@ VM on machinery, and see it with its status under Owned.
 Team roles work the same way: `backstage-team-<team>` grants
 `group:default/<team>`, a group that can own ordered resources.
 
+## Unlock roles
+
+An unlock role says what a user may order -- e.g. `order-vm`: order, resize
+and delete a VM on machinery. It replaces the beta track once a workflow is
+released, and is the same role claim-machinery-api checks (`orderRoles`).
+
+| Piece | Value |
+|---|---|
+| Template annotation | `backstage.stuttgart-things.com/order-role: order-<what>` |
+| Zitadel project role | `order-<what>` |
+| Group the resolver grants | `group:default/order-<what>` |
+
+- Members of `order-<what>` also see the templates annotated with that role.
+- Like a beta tester, a user with unlock roles but **without** a developer
+  group sees only the templates their roles unlock.
+- An unlock role is not a team: the owner picker never offers
+  `group:default/order-*` ([order-owner-picker.md](order-owner-picker.md)).
+- While a workflow moves from its beta track to an unlock role, a template
+  may carry both annotations; either grants the view.
+
 ## Orders are private
 
 Orders (`Resource`s of `spec.type: machinery-order`, from the sthings-vms
