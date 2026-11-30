@@ -29,11 +29,9 @@ export const DEFAULT_ROLE_GROUPS: Record<string, string> = {
 };
 
 /**
- * Roles mapped by name, so a new beta track or team needs a Zitadel role and
+ * Roles mapped by name, so a new team or unlock role needs a Zitadel role and
  * no code change. Checked after the explicit role groups.
  *
- * - `backstage-beta-<track>` -> `group:default/beta-<track>`: a beta tester of
- *   one template track (the permission policy shows that track's templates).
  * - `backstage-team-<team>` -> `group:default/<team>`: a team that can own
  *   ordered resources.
  * - `order-<what>` -> `group:default/order-<what>`: an unlock role -- it may
@@ -44,14 +42,13 @@ export const ROLE_GROUP_PREFIXES: ReadonlyArray<{
   rolePrefix: string;
   groupPrefix: string;
 }> = [
-  { rolePrefix: 'backstage-beta-', groupPrefix: 'group:default/beta-' },
   { rolePrefix: 'backstage-team-', groupPrefix: 'group:default/' },
   { rolePrefix: 'order-', groupPrefix: 'group:default/order-' },
 ];
 
 const TEAM_ROLE_PREFIX = 'backstage-team-';
-/** Group names a team role may not map to: those of the other prefixes. */
-const RESERVED_TEAM_PREFIXES = ['beta-', 'order-'];
+/** Group names a team role may not map to: those of the unlock roles. */
+const RESERVED_TEAM_PREFIXES = ['order-'];
 
 // Backstage entity names: letters, digits, '-', '_', '.', at most 63 chars,
 // starting and ending with a letter or digit.
@@ -157,9 +154,9 @@ export function groupForRole(
       if (!rest || !ENTITY_NAME.test(name)) {
         return undefined;
       }
-      // A team role must not land on a group another role means: a beta
-      // track, an unlock role or an explicit role group (backstage-team-order-vm
-      // would otherwise act as the unlock role order-vm).
+      // A team role must not land on a group another role means: an unlock
+      // role or an explicit role group (backstage-team-order-vm would
+      // otherwise act as the unlock role order-vm).
       if (
         rolePrefix === TEAM_ROLE_PREFIX &&
         (RESERVED_TEAM_PREFIXES.some(p => name.startsWith(p)) ||

@@ -181,12 +181,12 @@ describe('signInWithZitadelRoles', () => {
     });
   });
 
-  it('maps beta-track and team roles by prefix (doc, biff)', async () => {
+  it('maps unlock and team roles by prefix (biff)', async () => {
     const { ctx, issueToken } = context();
     const biff = {
       preferred_username: 'biff',
       'urn:zitadel:iam:org:project:roles': roleClaim(
-        'backstage-beta-vm-machinery',
+        'order-vm',
         'backstage-team-hill-valley',
       ),
     };
@@ -198,8 +198,8 @@ describe('signInWithZitadelRoles', () => {
         sub: 'user:default/biff',
         ent: [
           'user:default/biff',
-          'group:default/beta-vm-machinery',
           'group:default/hill-valley',
+          'group:default/order-vm',
         ],
       },
     });
@@ -308,16 +308,13 @@ describe('groupForRole', () => {
       'group:default/platform-team',
     );
     expect(
-      groupForRole('backstage-beta-x', {
-        'backstage-beta-x': 'group:default/special',
+      groupForRole('order-x', {
+        'order-x': 'group:default/special',
       }),
     ).toBe('group:default/special');
   });
 
-  it('maps backstage-beta-<track> and backstage-team-<team>', () => {
-    expect(groupForRole('backstage-beta-vm-machinery')).toBe(
-      'group:default/beta-vm-machinery',
-    );
+  it('maps backstage-team-<team>', () => {
     expect(groupForRole('backstage-team-Hill-Valley')).toBe(
       'group:default/hill-valley',
     );
@@ -334,7 +331,6 @@ describe('groupForRole', () => {
 
   it('never maps a team role onto a group another role means', () => {
     expect(groupForRole('backstage-team-order-vm')).toBeUndefined();
-    expect(groupForRole('backstage-team-Beta-x')).toBeUndefined();
     expect(groupForRole('backstage-team-platform-team')).toBeUndefined();
     expect(groupForRole('backstage-team-guests')).toBeUndefined();
     expect(
@@ -350,6 +346,8 @@ describe('groupForRole', () => {
   it('grants nothing for unknown, empty or invalid names', () => {
     expect(groupForRole('some-other-role')).toBeUndefined();
     expect(groupForRole('backstage-beta-')).toBeUndefined();
+    // the beta tracks are retired: their roles grant nothing
+    expect(groupForRole('backstage-beta-vm-machinery')).toBeUndefined();
     expect(groupForRole('backstage-team-')).toBeUndefined();
     expect(groupForRole('backstage-team-a b')).toBeUndefined();
     expect(groupForRole('backstage-team--x')).toBeUndefined();

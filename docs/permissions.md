@@ -63,37 +63,16 @@ User entity; to make someone a developer, add a User that is not a member of
 `team-infrastructure` (a child of `platform-team`) is not a platform user
 unless `team-infrastructure` is listed in `platformGroups`.
 
-## Beta tracks
+## Team roles
 
-A beta track is one workflow under test, released to a few test users before
-it goes to every developer -- e.g. `vm-machinery`: order, resize and delete a
-VM on machinery, and see it with its status under Owned.
-
-| Piece | Value |
-|---|---|
-| Template annotation | `backstage.stuttgart-things.com/beta-track: <track>` |
-| Zitadel project role | `backstage-beta-<track>` |
-| Group the resolver grants | `group:default/beta-<track>` |
-
-- Members of `beta-<track>` also see the templates of that track.
-- A beta tester **without** a developer group (`developerGroups`, default
-  `group:default/guests`) sees only the templates of their tracks -- not the
-  general `audience: developers` ones. A test user with just the track role
-  sees exactly the workflow under test.
-- Everything else (own tasks only, no catalog import/unregister, no DevTools)
-  is the same as for developers.
-- Releasing a track's template to everyone: set
-  `backstage.stuttgart-things.com/audience: developers`.
-
-Team roles work the same way: `backstage-team-<team>` grants
-`group:default/<team>`, a group that can own ordered resources.
+`backstage-team-<team>` grants `group:default/<team>`, a group that can own
+ordered resources. It unlocks no templates by itself.
 
 ## Unlock roles
 
 An unlock role says what a user may order -- e.g. `order-vm`: order, resize
-and delete a VM on machinery. It replaces the beta track once a workflow is
-released, and should match the role claim-machinery-api checks for the
-template (`orderRoles`).
+and delete a VM on machinery. It should match the role claim-machinery-api
+checks for the template (`orderRoles`).
 
 | Piece | Value |
 |---|---|
@@ -102,18 +81,23 @@ template (`orderRoles`).
 | Group the resolver grants | `group:default/order-<what>` |
 
 - Members of `order-<what>` also see the templates annotated with that role.
-- Like a beta tester, a user with unlock roles but **without** a developer
-  group sees only the templates their roles unlock.
+- A user with unlock roles but **without** a developer group
+  (`developerGroups`, default `group:default/guests`) sees only the templates
+  their roles unlock -- not the general `audience: developers` ones. A test
+  user with just one unlock role sees exactly that workflow.
 - An unlock role is not a team: the owner picker never offers
   `group:default/order-*` ([order-owner-picker.md](order-owner-picker.md)).
-- While a workflow moves from its beta track to an unlock role, a template
-  may carry both annotations; either grants the view.
 - Membership comes only from the Zitadel role: the `order-*` Group entities
   in the catalog carry no members, and must not -- a catalog member would
   unlock the templates without the role.
-- A team role cannot take such a name: `backstage-team-order-<x>` and
-  `backstage-team-beta-<x>` (or a team named like an explicit role group,
-  e.g. `platform-team`) grant nothing.
+- Everything else (own tasks only, no catalog import/unregister, no DevTools)
+  is the same as for developers.
+- Releasing a template to every developer: set
+  `backstage.stuttgart-things.com/audience: developers`.
+- A team role cannot take such a name: `backstage-team-order-<x>` (or a team
+  named like an explicit role group, e.g. `platform-team`) grants nothing.
+- The beta tracks (`backstage-beta-<track>`, annotation `beta-track`) they
+  replaced are retired: those roles and annotations grant nothing any more.
 
 ## Orders are private
 
@@ -149,8 +133,8 @@ permission:
     # optional, default: [group:default/platform-team]
     platformGroups:
       - group:default/platform-team
-    # optional, default: [group:default/guests] -- the groups that let a beta
-    # tester also see the general developer templates
+    # optional, default: [group:default/guests] -- the groups that let a user
+    # with unlock roles also see the general developer templates
     developerGroups:
       - group:default/guests
 ```

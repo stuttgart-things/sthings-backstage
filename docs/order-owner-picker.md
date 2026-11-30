@@ -6,7 +6,7 @@ stores an entity ref; the default is the user.
 
 Offered are the user first, then the groups in their ownership refs, minus
 the role groups that say what a user may do rather than who they work with:
-`group:default/beta-*`, `group:default/order-*` (unlock roles), `group:default/guests`,
+`group:default/order-*` (unlock roles), `group:default/guests`,
 `group:default/platform-team`.
 Teams come from the Zitadel role `backstage-team-<team>`, which the resolver
 maps to `group:default/<team>` ([zitadel.md](zitadel.md)).
@@ -20,7 +20,7 @@ order_for:
   ui:field: OrderOwnerPicker
   ui:options:
     # optional; refs or prefixes ending in *, replaces the default list
-    excludeGroups: [group:default/beta-*, group:default/guests]
+    excludeGroups: [group:default/order-*, group:default/guests]
 ```
 
 Write it into the order, together with the requester:
