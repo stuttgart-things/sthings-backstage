@@ -1,3 +1,10 @@
+# [1.40.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.39.1...v1.40.0) (2026-11-30)
+
+
+### Features
+
+* **offerings:** one offerings file per portal instance ([#293](https://github.com/stuttgart-things/sthings-backstage/issues/293)) ([3903f5c](https://github.com/stuttgart-things/sthings-backstage/commit/3903f5cc137a85d1c871c50b46fe4a46f07ddcb5))
+
 ## [1.39.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.39.0...v1.39.1) (2026-11-24)
 
 
