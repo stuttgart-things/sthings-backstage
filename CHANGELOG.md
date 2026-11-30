@@ -1,3 +1,10 @@
+# [1.42.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.41.0...v1.42.0) (2026-11-30)
+
+
+### Features
+
+* **auth:** retire the beta tracks -- the unlock roles order-<what> replace them ([#295](https://github.com/stuttgart-things/sthings-backstage/issues/295)) ([3350b10](https://github.com/stuttgart-things/sthings-backstage/commit/3350b10060d77c7bca67c540ce18dc60cce643d1))
+
 # [1.41.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.40.0...v1.41.0) (2026-11-30)
 
 
