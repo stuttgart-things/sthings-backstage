@@ -1,3 +1,10 @@
+# [1.41.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.40.0...v1.41.0) (2026-11-30)
+
+
+### Features
+
+* **auth:** unlock roles order-<what> -- resolver, template annotation order-role, never an owner ([#294](https://github.com/stuttgart-things/sthings-backstage/issues/294)) ([bfd3dde](https://github.com/stuttgart-things/sthings-backstage/commit/bfd3ddea37db97aa1f421dfc51f67ea41195fb0b))
+
 # [1.40.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.39.1...v1.40.0) (2026-11-30)
 
 
