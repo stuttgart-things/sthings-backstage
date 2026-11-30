@@ -41,9 +41,18 @@ Every card also has **Details**, the offering's catalog page.
 
 ## Where offerings live
 
-The platform's own offerings are in [`catalog/offerings.yaml`](../catalog/offerings.yaml),
-registered as the Location `sthings-backstage-offerings` in the catalog index
-([backstage-resources `services/sthings-dev/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-dev/catalog-index.yaml)).
+The platform's own offerings are per instance, each registered as the
+Location `sthings-backstage-offerings` in that instance's catalog index
+(backstage-resources#92):
+
+| Instance                   | File                                                                      | Catalog index                                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| sthings-dev (LabUL, LabDA) | [`catalog/offerings.yaml`](../catalog/offerings.yaml)                     | [`services/sthings-dev/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-dev/catalog-index.yaml)             |
+| sthings-harvester          | [`catalog/offerings-harvester.yaml`](../catalog/offerings-harvester.yaml) | [`services/sthings-harvester/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-harvester/catalog-index.yaml) |
+
+Both files use the same entity names; each instance loads only one. Link
+only templates the instance has: a button to a missing template leads to
+an empty page.
 Not in `app-config.yaml`: the deployed instances load only their mounted
 config files, never the image's `app-config.yaml`. A team can keep its
 own offerings in its repository and register that file like any other
