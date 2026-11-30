@@ -15,6 +15,7 @@ import {
   AUDIENCE_ANNOTATION,
   AUDIENCE_DEVELOPERS,
   BETA_TRACK_ANNOTATION,
+  ORDER_ROLE_ANNOTATION,
   TemplateAudiencePolicy,
 } from './policy';
 
@@ -108,6 +109,63 @@ describe('TemplateAudiencePolicy', () => {
     expect(await policy.handle(read, undefined)).toEqual(
       allowing([], developerRule),
     );
+  });
+
+  describe('unlock roles (order-role)', () => {
+    const track = (value: string) => ({
+      rule: 'HAS_ANNOTATION',
+      resourceType: 'catalog-entity',
+      params: { annotation: BETA_TRACK_ANNOTATION, value },
+    });
+    const unlocks = (value: string) => ({
+      rule: 'HAS_ANNOTATION',
+      resourceType: 'catalog-entity',
+      params: { annotation: ORDER_ROLE_ANNOTATION, value },
+    });
+
+    it('shows a user with only unlock roles just what they unlock', async () => {
+      const refs = [
+        'user:default/u',
+        'group:default/order-vm',
+        'group:default/order-service-repo',
+      ];
+      expect(await policy.handle(read, userOwning(...refs))).toEqual(
+        allowing(refs, unlocks('order-vm'), unlocks('order-service-repo')),
+      );
+    });
+
+    it('keeps the beta track next to the unlock role (transition)', async () => {
+      const refs = [
+        'user:default/u',
+        'group:default/beta-vm-machinery',
+        'group:default/order-vm',
+      ];
+      expect(await policy.handle(read, userOwning(...refs))).toEqual(
+        allowing(refs, track('vm-machinery'), unlocks('order-vm')),
+      );
+    });
+
+    it('gives a developer with an unlock role both', async () => {
+      const refs = [
+        'user:default/u',
+        'group:default/guests',
+        'group:default/Order-VM',
+      ];
+      expect(await policy.handle(read, userOwning(...refs))).toEqual(
+        allowing(
+          ['user:default/u', 'group:default/guests', 'group:default/order-vm'],
+          developerRule,
+          unlocks('order-vm'),
+        ),
+      );
+    });
+
+    it('ignores a bare order- group', async () => {
+      const refs = ['user:default/u', 'group:default/order-'];
+      expect(await policy.handle(read, userOwning(...refs))).toEqual(
+        allowing(refs, developerRule),
+      );
+    });
   });
 
   describe('beta tracks', () => {

@@ -323,6 +323,30 @@ describe('groupForRole', () => {
     );
   });
 
+  it('maps the unlock roles order-<what>', () => {
+    expect(groupForRole('order-vm')).toBe('group:default/order-vm');
+    expect(groupForRole('order-service-repo')).toBe(
+      'group:default/order-service-repo',
+    );
+    expect(groupForRole('order-')).toBeUndefined();
+    expect(groupForRole('order-VM')).toBe('group:default/order-vm');
+  });
+
+  it('never maps a team role onto a group another role means', () => {
+    expect(groupForRole('backstage-team-order-vm')).toBeUndefined();
+    expect(groupForRole('backstage-team-Beta-x')).toBeUndefined();
+    expect(groupForRole('backstage-team-platform-team')).toBeUndefined();
+    expect(groupForRole('backstage-team-guests')).toBeUndefined();
+    expect(
+      groupForRole('backstage-team-special', {
+        'some-role': 'group:default/special',
+      }),
+    ).toBeUndefined();
+    expect(groupForRole('backstage-team-ordering')).toBe(
+      'group:default/ordering',
+    );
+  });
+
   it('grants nothing for unknown, empty or invalid names', () => {
     expect(groupForRole('some-other-role')).toBeUndefined();
     expect(groupForRole('backstage-beta-')).toBeUndefined();

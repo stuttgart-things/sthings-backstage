@@ -14,13 +14,15 @@ interface OrderOwnerOptions {
   /**
    * Group refs (or prefixes ending in `*`) never offered as owner. Default:
    * the role groups that say what a user may do, not who they work with --
-   * beta-* tracks, guests (developers) and platform-team.
+   * beta-* tracks, order-* unlock roles, guests (developers) and
+   * platform-team.
    */
   excludeGroups?: string[];
 }
 
 export const DEFAULT_EXCLUDED_GROUPS = [
   'group:default/beta-*',
+  'group:default/order-*',
   'group:default/guests',
   'group:default/platform-team',
 ];

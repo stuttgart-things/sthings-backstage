@@ -27,6 +27,17 @@ describe('ownerChoices', () => {
     ).toEqual(['user:default/doc']);
   });
 
+  it('never offers an unlock role as owner', () => {
+    expect(
+      ownerChoices('user:default/u', [
+        'user:default/u',
+        'group:default/order-vm',
+        'group:default/order-service-repo',
+        'group:default/team-x',
+      ]),
+    ).toEqual(['user:default/u', 'group:default/team-x']);
+  });
+
   it('honours configured exclusions', () => {
     expect(
       ownerChoices(

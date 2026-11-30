@@ -36,6 +36,9 @@ export const DEFAULT_ROLE_GROUPS: Record<string, string> = {
  *   one template track (the permission policy shows that track's templates).
  * - `backstage-team-<team>` -> `group:default/<team>`: a team that can own
  *   ordered resources.
+ * - `order-<what>` -> `group:default/order-<what>`: an unlock role -- it may
+ *   order what the templates annotated `order-role: order-<what>` order (the
+ *   permission policy shows them). It never owns orders.
  */
 export const ROLE_GROUP_PREFIXES: ReadonlyArray<{
   rolePrefix: string;
@@ -43,7 +46,12 @@ export const ROLE_GROUP_PREFIXES: ReadonlyArray<{
 }> = [
   { rolePrefix: 'backstage-beta-', groupPrefix: 'group:default/beta-' },
   { rolePrefix: 'backstage-team-', groupPrefix: 'group:default/' },
+  { rolePrefix: 'order-', groupPrefix: 'group:default/order-' },
 ];
+
+const TEAM_ROLE_PREFIX = 'backstage-team-';
+/** Group names a team role may not map to: those of the other prefixes. */
+const RESERVED_TEAM_PREFIXES = ['beta-', 'order-'];
 
 // Backstage entity names: letters, digits, '-', '_', '.', at most 63 chars,
 // starting and ending with a letter or digit.
@@ -144,9 +152,22 @@ export function groupForRole(
   for (const { rolePrefix, groupPrefix } of ROLE_GROUP_PREFIXES) {
     if (role.startsWith(rolePrefix)) {
       const rest = role.slice(rolePrefix.length);
-      const group = `${groupPrefix}${rest}`;
+      const group = `${groupPrefix}${rest}`.toLowerCase();
       const name = group.slice('group:default/'.length);
-      return rest && ENTITY_NAME.test(name) ? group.toLowerCase() : undefined;
+      if (!rest || !ENTITY_NAME.test(name)) {
+        return undefined;
+      }
+      // A team role must not land on a group another role means: a beta
+      // track, an unlock role or an explicit role group (backstage-team-order-vm
+      // would otherwise act as the unlock role order-vm).
+      if (
+        rolePrefix === TEAM_ROLE_PREFIX &&
+        (RESERVED_TEAM_PREFIXES.some(p => name.startsWith(p)) ||
+          Object.values(roleGroups).some(g => g.toLowerCase() === group))
+      ) {
+        return undefined;
+      }
+      return group;
     }
   }
   return undefined;
