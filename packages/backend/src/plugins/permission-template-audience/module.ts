@@ -6,7 +6,7 @@ import { policyExtensionPoint } from '@backstage/plugin-permission-node/alpha';
 import {
   AUDIENCE_ANNOTATION,
   AUDIENCE_DEVELOPERS,
-  BETA_TRACK_ANNOTATION,
+  ORDER_ROLE_ANNOTATION,
   DEFAULT_DEVELOPER_GROUPS,
   DEFAULT_PLATFORM_GROUPS,
   TemplateAudiencePolicy,
@@ -41,8 +41,8 @@ export default createBackendModule({
             'permission.templateAudience.developerGroups',
           ) ?? DEFAULT_DEVELOPER_GROUPS;
         logger.info(
-          `Beta testers (group:default/beta-<track>) also see templates ` +
-            `annotated ${BETA_TRACK_ANNOTATION}: <track>; the developer ` +
+          `Unlock roles (group:default/order-<what>) also see templates ` +
+            `annotated ${ORDER_ROLE_ANNOTATION}: order-<what>; the developer ` +
             `templates only if they hold one of ${developerGroups.join(', ')}`,
         );
         policy.setPolicy(

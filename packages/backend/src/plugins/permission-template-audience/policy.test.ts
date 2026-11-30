@@ -14,7 +14,6 @@ import {
 import {
   AUDIENCE_ANNOTATION,
   AUDIENCE_DEVELOPERS,
-  BETA_TRACK_ANNOTATION,
   ORDER_ROLE_ANNOTATION,
   TemplateAudiencePolicy,
 } from './policy';
@@ -112,11 +111,6 @@ describe('TemplateAudiencePolicy', () => {
   });
 
   describe('unlock roles (order-role)', () => {
-    const track = (value: string) => ({
-      rule: 'HAS_ANNOTATION',
-      resourceType: 'catalog-entity',
-      params: { annotation: BETA_TRACK_ANNOTATION, value },
-    });
     const unlocks = (value: string) => ({
       rule: 'HAS_ANNOTATION',
       resourceType: 'catalog-entity',
@@ -131,17 +125,6 @@ describe('TemplateAudiencePolicy', () => {
       ];
       expect(await policy.handle(read, userOwning(...refs))).toEqual(
         allowing(refs, unlocks('order-vm'), unlocks('order-service-repo')),
-      );
-    });
-
-    it('keeps the beta track next to the unlock role (transition)', async () => {
-      const refs = [
-        'user:default/u',
-        'group:default/beta-vm-machinery',
-        'group:default/order-vm',
-      ];
-      expect(await policy.handle(read, userOwning(...refs))).toEqual(
-        allowing(refs, track('vm-machinery'), unlocks('order-vm')),
       );
     });
 
@@ -168,68 +151,21 @@ describe('TemplateAudiencePolicy', () => {
     });
   });
 
-  describe('beta tracks', () => {
-    const track = (value: string) => ({
+  describe('unlock roles: team and developer groups', () => {
+    const unlocks = (value: string) => ({
       rule: 'HAS_ANNOTATION',
       resourceType: 'catalog-entity',
-      params: { annotation: BETA_TRACK_ANNOTATION, value },
-    });
-    it('shows a tester with only the track role just the track (doc)', async () => {
-      expect(
-        await policy.handle(
-          read,
-          userOwning('user:default/doc', 'group:default/beta-vm-machinery'),
-        ),
-      ).toEqual(
-        allowing(
-          ['user:default/doc', 'group:default/beta-vm-machinery'],
-          track('vm-machinery'),
-        ),
-      );
+      params: { annotation: ORDER_ROLE_ANNOTATION, value },
     });
 
     it('does not count a team group as a developer group (biff)', async () => {
-      expect(
-        await policy.handle(
-          read,
-          userOwning(
-            'user:default/biff',
-            'group:default/beta-vm-machinery',
-            'group:default/hill-valley',
-          ),
-        ),
-      ).toEqual(
-        allowing(
-          [
-            'user:default/biff',
-            'group:default/beta-vm-machinery',
-            'group:default/hill-valley',
-          ],
-          track('vm-machinery'),
-        ),
-      );
-    });
-
-    it('gives a developer who also tests both', async () => {
-      expect(
-        await policy.handle(
-          read,
-          userOwning(
-            'user:default/mcfly',
-            'group:default/guests',
-            'group:default/Beta-VM-Machinery',
-          ),
-        ),
-      ).toEqual(
-        allowing(
-          [
-            'user:default/mcfly',
-            'group:default/guests',
-            'group:default/beta-vm-machinery',
-          ],
-          developerRule,
-          track('vm-machinery'),
-        ),
+      const refs = [
+        'user:default/biff',
+        'group:default/hill-valley',
+        'group:default/order-vm',
+      ];
+      expect(await policy.handle(read, userOwning(...refs))).toEqual(
+        allowing(refs, unlocks('order-vm')),
       );
     });
 
@@ -237,21 +173,16 @@ describe('TemplateAudiencePolicy', () => {
       const custom = new TemplateAudiencePolicy(undefined, [
         'group:default/devs',
       ]);
-      expect(
-        await custom.handle(
-          read,
-          userOwning(
-            'user:default/x',
-            'group:default/devs',
-            'group:default/beta-a',
-          ),
-        ),
-      ).toEqual(
-        allowing(
-          ['user:default/x', 'group:default/devs', 'group:default/beta-a'],
-          developerRule,
-          track('a'),
-        ),
+      const refs = ['user:default/x', 'group:default/devs', 'group:default/order-a'];
+      expect(await custom.handle(read, userOwning(...refs))).toEqual(
+        allowing(refs, developerRule, unlocks('order-a')),
+      );
+    });
+
+    it('treats a beta-* group like no group (developer templates only)', async () => {
+      const refs = ['user:default/x', 'group:default/beta-vm-machinery'];
+      expect(await policy.handle(read, userOwning(...refs))).toEqual(
+        allowing(refs, developerRule),
       );
     });
   });

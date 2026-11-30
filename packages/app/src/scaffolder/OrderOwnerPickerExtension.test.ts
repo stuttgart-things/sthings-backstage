@@ -5,7 +5,7 @@ describe('ownerChoices', () => {
     expect(
       ownerChoices('user:default/Biff', [
         'user:default/biff',
-        'group:default/beta-vm-machinery',
+        'group:default/order-vm',
         'group:default/hill-valley',
         'group:default/guests',
         'group:default/platform-team',
@@ -22,7 +22,7 @@ describe('ownerChoices', () => {
     expect(
       ownerChoices('user:default/doc', [
         'user:default/doc',
-        'group:default/beta-vm-machinery',
+        'group:default/order-vm',
       ]),
     ).toEqual(['user:default/doc']);
   });

@@ -16,7 +16,7 @@ const claim = (annotations: Record<string, string>): MachineryResource => ({
 describe('ownedBy', () => {
   const biff = [
     'user:default/biff',
-    'group:default/beta-vm-machinery',
+    'group:default/order-vm',
     'group:default/hill-valley',
   ];
 
