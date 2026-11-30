@@ -1,13 +1,16 @@
-# Curated offerings for the /offerings page (#243). Schema: docs/offerings.md.
-# Registered as Location sthings-backstage-offerings in the catalog index
-# (backstage-resources services/sthings-dev/catalog-index.yaml).
+# Curated offerings for the /offerings page (#243) of the sthings-dev instances
+# (LabUL, LabDA). Schema: docs/offerings.md. Registered as Location
+# sthings-backstage-offerings in backstage-resources
+# services/sthings-dev/catalog-index.yaml. The Harvester instance has its own
+# file, offerings-harvester.yaml (backstage-resources#92): link only templates
+# this instance has.
 ---
 apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: offering-order-vm
   title: Order a VM
-  description: A virtual machine on Proxmox, vSphere or Harvester, built from a golden VM template.
+  description: A virtual machine on Proxmox or vSphere, built from a golden VM template.
   annotations:
     backstage.stuttgart-things.com/offering-group: Order
     backstage.stuttgart-things.com/offering-order: '10'
@@ -16,8 +19,6 @@ metadata:
   links:
     - url: portal:/create/templates/default/create-vm
       title: Order
-    - url: portal:/create/templates/default/harvester-vm
-      title: Harvester VM
     - url: portal:/catalog?filters[kind]=resource&filters[type]=vm
       title: My VMs
 spec:
