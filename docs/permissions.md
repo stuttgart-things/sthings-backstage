@@ -92,7 +92,8 @@ Team roles work the same way: `backstage-team-<team>` grants
 
 An unlock role says what a user may order -- e.g. `order-vm`: order, resize
 and delete a VM on machinery. It replaces the beta track once a workflow is
-released, and is the same role claim-machinery-api checks (`orderRoles`).
+released, and should match the role claim-machinery-api checks for the
+template (`orderRoles`).
 
 | Piece | Value |
 |---|---|
@@ -107,6 +108,12 @@ released, and is the same role claim-machinery-api checks (`orderRoles`).
   `group:default/order-*` ([order-owner-picker.md](order-owner-picker.md)).
 - While a workflow moves from its beta track to an unlock role, a template
   may carry both annotations; either grants the view.
+- Membership comes only from the Zitadel role: the `order-*` Group entities
+  in the catalog carry no members, and must not -- a catalog member would
+  unlock the templates without the role.
+- A team role cannot take such a name: `backstage-team-order-<x>` and
+  `backstage-team-beta-<x>` (or a team named like an explicit role group,
+  e.g. `platform-team`) grant nothing.
 
 ## Orders are private
 
