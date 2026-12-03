@@ -1,0 +1,204 @@
+import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
+import { InputError } from '@backstage/errors';
+import { errorMessage, ORDER_TOKEN_SECRET, OrderServiceClient } from './client';
+
+export interface MachineryOrderActionOptions {
+  /** Undefined when machineryOrder.baseUrl is not configured. */
+  client?: OrderServiceClient;
+  /** Pause between status reads while waiting for the pull request. */
+  pollIntervalMs?: number;
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * `machinery-order:create` (#291): places an order at machinery-order-service
+ * with the user's own ZITADEL token, taken from the scaffolder secret
+ * `orderToken` (secrets are not stored in the task log). The service renders,
+ * validates and opens the pull request; Backstage writes no files and no PR.
+ * The order's requested-by is the login in the token.
+ */
+export function createMachineryOrderAction(
+  options: MachineryOrderActionOptions,
+) {
+  const { client, pollIntervalMs = 3000 } = options;
+
+  return createTemplateAction({
+    id: 'machinery-order:create',
+    description:
+      "Places an order at machinery-order-service with the signed-in user's token and waits for its pull request",
+    schema: {
+      input: {
+        template: z => z.string().min(1).describe('Claim template to order'),
+        parameters: z =>
+          z.record(z.any()).optional().describe('Template parameters'),
+        managementCluster: z =>
+          z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'Management cluster the order goes to (unset: the service picks its default)',
+            ),
+        reason: z =>
+          z.string().max(500).optional().describe('Why the order is placed'),
+        autoMerge: z =>
+          z
+            .boolean()
+            .optional()
+            .describe(
+              'Merge the pull request once its checks pass, if a rule of the cluster allows it',
+            ),
+        waitSeconds: z =>
+          z
+            .number()
+            .int()
+            .min(0)
+            .max(600)
+            .optional()
+            .describe(
+              'How long to wait for the pull request (default 60; 0 = do not wait)',
+            ),
+      },
+      output: {
+        orderId: z => z.string().describe('ID of the order'),
+        orderUrl: z =>
+          z
+            .string()
+            .optional()
+            .describe(
+              'Page of the order in the order service UI (only with machineryOrder.uiUrl)',
+            ),
+        phase: z =>
+          z.string().describe('Phase of the order when the action ended'),
+        pullRequestUrl: z =>
+          z
+            .string()
+            .optional()
+            .describe('URL of the pull request, once it is open'),
+      },
+    },
+
+    async handler(ctx) {
+      if (!client) {
+        throw new Error(
+          'The order service is not configured (machineryOrder.baseUrl)',
+        );
+      }
+      const token = ctx.secrets?.[ORDER_TOKEN_SECRET];
+      if (!token) {
+        throw new InputError(
+          `No order token: the template must put the user's ZITADEL access token into the secret "${ORDER_TOKEN_SECRET}"`,
+        );
+      }
+      const { template, parameters, managementCluster, reason, autoMerge } =
+        ctx.input;
+
+      // No service URL here: baseUrl is internal and the task log is shown
+      // to the user; the order's UI link is logged once the order exists.
+      ctx.logger.info(
+        `Ordering ${template}${managementCluster ? ` on ${managementCluster}` : ''}`,
+      );
+      let created;
+      try {
+        created = await client.call('/api/v1/orders', token, {
+          method: 'POST',
+          body: {
+            template,
+            parameters: parameters ?? {},
+            ...(managementCluster ? { managementCluster } : {}),
+            ...(reason ? { reason } : {}),
+            ...(autoMerge ? { autoMerge } : {}),
+          },
+        });
+      } catch (e) {
+        // A timeout or a dropped connection says nothing about the order:
+        // the service may have created it before the answer got lost.
+        throw new Error(
+          `No answer from the order service (${
+            (e as Error).message
+          }); the order may have been placed: check your orders before retrying`,
+        );
+      }
+      if (created.status !== 201) {
+        const message = `The order service refused the order (${created.status}): ${errorMessage(created)}`;
+        // Only a 400 is a problem with the input; 401, 403, 5xx are not.
+        if (created.status === 400) throw new InputError(message);
+        throw new Error(message);
+      }
+
+      let order = created.body;
+      const id: string = order?.metadata?.name;
+      if (!id) {
+        // The order exists (201), so failing would invite a second order.
+        ctx.logger.warn(
+          'The order is placed, but the order service answered without its ID; find it in your orders',
+        );
+        ctx.output('phase', order?.status?.phase || 'Ordered');
+        return;
+      }
+      const orderUrl = client.orderUrl(id);
+      // Without uiUrl there is no link: baseUrl is internal.
+      const see = orderUrl ? `, see ${orderUrl}` : '';
+      ctx.logger.info(
+        `Order ${id} placed by ${order?.spec?.requestedBy || 'unknown'}${see}`,
+      );
+      ctx.output('orderId', id);
+      if (orderUrl) ctx.output('orderUrl', orderUrl);
+
+      const prUrl = (o: any): string | undefined =>
+        o?.status?.delivery?.pullRequest?.url || undefined;
+      // The order exists from here on: failing the task now would make a
+      // retry order twice. Errors while waiting are logged, not thrown.
+      const deadline = Date.now() + (ctx.input.waitSeconds ?? 60) * 1000;
+      try {
+        while (!prUrl(order) && Date.now() < deadline) {
+          const phase = order?.status?.phase;
+          if (phase === 'Failed' || phase === 'Cancelled') break;
+          if (ctx.signal?.aborted) break;
+          await sleep(pollIntervalMs);
+          const r = await client.call(
+            `/api/v1/orders/${encodeURIComponent(id)}`,
+            token,
+          );
+          if (r.status === 200) {
+            order = r.body;
+          } else if (r.status === 401 || r.status === 403) {
+            // Retrying with the same token will not help.
+            ctx.logger.warn(
+              `Stopped waiting for the pull request of order ${id}: ${errorMessage(r)}`,
+            );
+            break;
+          } else {
+            ctx.logger.warn(`Reading order ${id}: ${errorMessage(r)}`);
+          }
+        }
+      } catch (e) {
+        ctx.logger.warn(
+          `Stopped waiting for the pull request of order ${id}: ${
+            (e as Error).message
+          }; the order is placed${see}`,
+        );
+      }
+
+      const phase: string = order?.status?.phase || 'Ordered';
+      ctx.output('phase', phase);
+      if (phase === 'Failed' || phase === 'Cancelled') {
+        throw new Error(
+          `Order ${id} is ${phase}: ${order?.status?.statusMessage || 'no message'}${
+            orderUrl ? ` (${orderUrl})` : ''
+          }`,
+        );
+      }
+      const url = prUrl(order);
+      if (url) {
+        ctx.output('pullRequestUrl', url);
+        ctx.logger.info(`Pull request: ${url}`);
+      } else {
+        ctx.logger.info(
+          `Order ${id} is ${phase}; the pull request follows${see}`,
+        );
+      }
+    },
+  });
+}

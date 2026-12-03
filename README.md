@@ -81,6 +81,7 @@ See the [docs](docs/) folder for detailed documentation:
 - [GitHub Scaffolder Module](docs/github-scaffolder-module.md) - Extended GitHub actions for templates
 - [Scaffolding](docs/scaffolding.md) - Project templates and structure
 - [Claim Machinery Plugin](docs/claim-machinery-plugin.md) - Installation and configuration guide
+- [Ordering through machinery-order-service](docs/machinery-order.md) - Action `machinery-order:create` and `/api/orders`, with the user's own ZITADEL token
 - [Machinery Claim Picker](docs/machinery-claim-picker.md) - Pick ordered XRs from the live inventory (stuttgart-things/machinery)
 - [Order Owner Picker](docs/order-owner-picker.md) - "Ordered for": the user or one of their groups, the owner of the order in the catalog
 - [YAML Utils Module](docs/yaml-utils-module.md) - Scaffolder action for parsing YAML files
