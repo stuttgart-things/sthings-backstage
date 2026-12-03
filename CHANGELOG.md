@@ -1,3 +1,10 @@
+# [1.43.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.42.0...v1.43.0) (2026-12-03)
+
+
+### Features
+
+* **scaffolder:** order through machinery-order-service with the user's token ([#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)) ([#296](https://github.com/stuttgart-things/sthings-backstage/issues/296)) ([8fdccd3](https://github.com/stuttgart-things/sthings-backstage/commit/8fdccd3ad6c55998ac84f95f18460f8cbe6323b8)), closes [#284](https://github.com/stuttgart-things/sthings-backstage/issues/284)
+
 # [1.42.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.41.0...v1.42.0) (2026-11-30)
 
 
