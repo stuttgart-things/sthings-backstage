@@ -1,3 +1,10 @@
+# [1.46.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.45.0...v1.46.0) (2026-12-03)
+
+
+### Features
+
+* **app:** machinery order client, token hook and error mapping ([#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)) ([#303](https://github.com/stuttgart-things/sthings-backstage/issues/303)) ([f04bd8a](https://github.com/stuttgart-things/sthings-backstage/commit/f04bd8a4fd33814993d62f3fb3cce29b5bdfc6f9))
+
 # [1.45.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.44.0...v1.45.0) (2026-12-03)
 
 
