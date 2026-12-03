@@ -159,6 +159,12 @@ describe('allowedValues', () => {
     ['no enum takes the list as is', two, { b: 'y' }, ['2', '3', '4']],
     ['no enum, unlisted: unrestricted', two, { a: 'z' }, undefined],
     [
+      'empty enumWhen list allows nothing',
+      { name: 'e', enumWhen: { a: { x: [] } } },
+      { a: 'x' },
+      [],
+    ],
+    [
       'values compare as strings',
       { name: 'v', enum: ['a', 'b'], enumWhen: { flag: { true: ['b'] } } },
       { flag: true },
@@ -345,6 +351,13 @@ describe('checkValue', () => {
   it('skips a pattern JavaScript cannot compile (the server checks it)', () => {
     expect(checkValue({ name: 'x', pattern: '(?i)^abc$' }, 'ABC')).toBe('');
   });
+
+  it.each(['^[a-z]+\\z', '\\A[a-z]+$', '^\\Q[a-z]\\E+$'])(
+    'skips RE2-only escapes instead of reading them as letters: %s',
+    pattern => {
+      expect(checkValue({ name: 'x', pattern }, 'abc')).toBe('');
+    },
+  );
 });
 
 describe('fixed', () => {

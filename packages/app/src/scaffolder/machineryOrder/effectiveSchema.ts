@@ -286,7 +286,9 @@ export function withFixed(params: TemplateParameter[], input: Values): Values {
 
 /**
  * A copy of input without the values of inactive parameters, and the names
- * dropped, in template order. Keys that are not parameters are kept.
+ * dropped, in template order. Keys that are not parameters are kept. Fixed
+ * values are not applied: pass withFixed(params, input) when they should
+ * decide showWhen (evaluateSchema does).
  */
 export function dropInactive(
   params: TemplateParameter[],
@@ -342,17 +344,15 @@ function checkAllowed(
 /**
  * Compiles a server-side (RE2) pattern. A pattern JavaScript cannot compile
  * is skipped, as the server skips a pattern it cannot compile; the server
- * still checks it on order.
+ * still checks it on order. Only the 'u' flag is tried: without it,
+ * RE2-only escapes such as \z, \A or \Q would compile as literal letters
+ * and reject values the server accepts.
  */
 function compile(pattern: string): RegExp | undefined {
   try {
     return new RegExp(pattern, 'u');
   } catch {
-    try {
-      return new RegExp(pattern);
-    } catch {
-      return undefined;
-    }
+    return undefined;
   }
 }
 
@@ -451,7 +451,7 @@ export function checkParameters(
   return { values: out, errors };
 }
 
-/** Describes p's showWhen, e.g. "use_case is dev or rke2 and size is large". */
+/** Describes p's showWhen, controllers sorted, e.g. "size is large and use_case is dev or rke2". */
 export function showWhenText(p: TemplateParameter): string {
   return sortedKeys(p.showWhen)
     .map(ctrl => `${ctrl} is ${p.showWhen![ctrl].join(' or ')}`)
