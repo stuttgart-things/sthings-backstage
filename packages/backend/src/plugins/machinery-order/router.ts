@@ -16,6 +16,15 @@ function error(res: express.Response, status: number, message: string) {
 }
 
 /**
+ * Allowed path segments. Express decodes params, so without a check
+ * `templates/%2E%2E` would become `/api/v1/templates/..` and be normalised to
+ * another endpoint of the service. Both patterns rule out `.`, `..` and `/`.
+ */
+const TEMPLATE_NAME = /^[a-z0-9][a-z0-9.-]{0,252}$/;
+/** Order IDs are Kubernetes names without dots, e.g. ord-0123abcd. */
+const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
  * Read routes of the order service for the scaffolder fields (#291, option i):
  *
  *   GET /templates            the catalog the caller may order from
@@ -35,9 +44,16 @@ export function createOrdersRouter(
   const router = Router();
 
   const forward =
-    (path: (req: express.Request) => string) =>
+    (
+      path: (req: express.Request) => string,
+      param?: { name: string; pattern: RegExp },
+    ) =>
     async (req: express.Request, res: express.Response) => {
       await requireUser(req);
+      if (param && !param.pattern.test(req.params[param.name] ?? '')) {
+        error(res, 400, `invalid ${param.name}`);
+        return;
+      }
       if (!client) {
         error(
           res,
@@ -71,7 +87,10 @@ export function createOrdersRouter(
   );
   router.get(
     '/templates/:name',
-    forward(req => `/api/v1/templates/${encodeURIComponent(req.params.name)}`),
+    forward(req => `/api/v1/templates/${encodeURIComponent(req.params.name)}`, {
+      name: 'name',
+      pattern: TEMPLATE_NAME,
+    }),
   );
   router.get(
     '/management-clusters',
@@ -79,7 +98,10 @@ export function createOrdersRouter(
   );
   router.get(
     '/orders/:id',
-    forward(req => `/api/v1/orders/${encodeURIComponent(req.params.id)}`),
+    forward(req => `/api/v1/orders/${encodeURIComponent(req.params.id)}`, {
+      name: 'id',
+      pattern: ORDER_ID,
+    }),
   );
 
   return router;

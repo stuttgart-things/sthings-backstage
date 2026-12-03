@@ -181,7 +181,8 @@ claimMachinery:
   apiUrl: ${CLAIM_MACHINERY_API_URL:-https://claim-api.dev-infra-pre.sthings-vsphere.labul.sva.de}
 
 # machinery-order-service (#291): the action machinery-order:create and
-# /api/orders. Unset = off. uiUrl (links to the order page) defaults to baseUrl.
+# /api/orders. Unset = off. uiUrl gives links to the order page; unset = no
+# links (baseUrl is internal and stays out of task logs and outputs).
 # A private CA goes in NODE_EXTRA_CA_CERTS; TLS is always verified.
 machineryOrder:
   baseUrl: ${MACHINERY_ORDER_URL:-}

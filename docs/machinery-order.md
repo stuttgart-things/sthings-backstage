@@ -23,7 +23,7 @@ from the catalog", follow with the New Frontend System (#284 phase 1).
 ```yaml
 machineryOrder:
   baseUrl: ${MACHINERY_ORDER_URL}        # unset = off
-  uiUrl: ${MACHINERY_ORDER_UI_URL}       # links to the order page; default baseUrl
+  uiUrl: ${MACHINERY_ORDER_UI_URL}       # links to the order page; unset = no links
 ```
 
 TLS is always verified. A private CA goes in `NODE_EXTRA_CA_CERTS`.
@@ -57,7 +57,7 @@ output:
 | Output | |
 |---|---|
 | `orderId` | ID of the order |
-| `orderUrl` | `<uiUrl>/ui/orders/<id>` |
+| `orderUrl` | `<uiUrl>/ui/orders/<id>`; only with `uiUrl` (`baseUrl` is internal and never shown) |
 | `phase` | Phase when the action ended (`PROpen` once the PR is open) |
 | `pullRequestUrl` | The PR, once open within `waitSeconds` |
 
@@ -85,10 +85,17 @@ The order itself continues when the action stops waiting: without a PR within
 when reading the order fails while waiting (network, 5xx, timeout): once the
 service has answered 201 the order exists, so the task logs a warning and
 succeeds with `orderId`, `orderUrl` and the phase known so far. A retry would
-otherwise order twice.
+otherwise order twice. On 401 or 403 while waiting it stops at once. A 201
+without an order ID also ends successfully, with a warning to look the order
+up in "my orders".
+
+If the order request itself gets no answer (timeout, dropped connection), the
+task fails with "the order may have been placed: check your orders before
+retrying".
 
 Only a 400 fails as an input error; other refusals fail as a plain error. The
-task log names the order and its UI link, not the internal service URL.
+task log names the order and its UI link, never the internal service URL;
+without `uiUrl` only the order ID.
 
 ## Backend plugin `orders`
 
@@ -108,7 +115,8 @@ Status and body of the service are passed through, so a field can show 400
 field errors, "login expired" (401) and "identity provider unavailable"
 (503) itself instead of an empty list. Without `X-Order-Token`: 401, the
 service is not called. Service unreachable: 502 with a generic message; the
-cause is only logged in the backend.
+cause is only logged in the backend. A template name or order ID that is not a
+plain name (e.g. `..`) gives 400; the service is not called.
 
 This is option (i) of #291: no unauthenticated proxy route and no header the
 order service would have to accept besides `Authorization`.

@@ -1,5 +1,5 @@
 import express from 'express';
-import { createServer, IncomingMessage, Server } from 'node:http';
+import { createServer, IncomingMessage, request, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { createMachineryOrderAction } from './action';
 import { errorMessage, OrderServiceClient } from './client';
@@ -54,6 +54,29 @@ async function fakeOrderService(
       server.close();
     },
   };
+}
+
+/**
+ * GET with the path sent as is. fetch() and URL resolve `..`, `.` and even
+ * `%2E%2E` on the client side, so a traversal attempt needs a raw request.
+ */
+function rawGet(
+  base: string,
+  path: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const req = request(`${base}${path}`, { headers }, res => {
+      let s = '';
+      res.on('data', c => (s += c));
+      res.on('end', () =>
+        resolve({ status: res.statusCode!, body: s ? JSON.parse(s) : {} }),
+      );
+    });
+    req.path = path;
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 const logger = {
@@ -200,6 +223,54 @@ describe('createOrdersRouter', () => {
       });
       expect(res.status).toBe(403);
       expect(svc.seen).toHaveLength(0);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it.each([
+    '/templates/..',
+    '/templates/.',
+    '/templates/%2E%2E',
+    '/templates/%2e',
+    '/templates/a%2Fb',
+    '/orders/..',
+    '/orders/.',
+    '/orders/%2E%2E',
+    '/orders/ord.1',
+  ])('is 400 for %s and does not call the service', async path => {
+    const svc = await fakeOrderService({
+      'GET /api/v1/': { status: 200, body: { leaked: true } },
+      'GET /api/v1': { status: 200, body: { leaked: true } },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const res = await rawGet(s.url, path, { 'X-Order-Token': TOKEN });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/^invalid (name|id)$/);
+      expect(svc.seen).toHaveLength(0);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('forwards a valid template name and order id', async () => {
+    const svc = await fakeOrderService({
+      'GET /api/v1/templates/minio-bucket.v2': { status: 200, body: {} },
+      'GET /api/v1/orders/ord-0123abcd': { status: 200, body: {} },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      for (const path of [
+        '/templates/minio-bucket.v2',
+        '/orders/ord-0123abcd',
+      ]) {
+        const res = await rawGet(s.url, path, { 'X-Order-Token': TOKEN });
+        expect(res.status).toBe(200);
+      }
+      expect(svc.seen).toHaveLength(2);
     } finally {
       s.close();
       svc.close();
@@ -493,6 +564,91 @@ describe('machinery-order:create', () => {
       expect(outputs.phase).toBe('Ordered');
       expect(outputs.pullRequestUrl).toBeUndefined();
       expect(svc.seen).toHaveLength(1);
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('gives no order link without uiUrl and never shows the service URL', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+      'GET /api/v1/orders/ord-1': { status: 200, body: order('Placed') },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+      pollIntervalMs: 1,
+    });
+    const { ctx, outputs, lines } = context(
+      { ...input, waitSeconds: 0.05 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(outputs.orderId).toBe('ord-1');
+      expect(outputs).not.toHaveProperty('orderUrl');
+      expect(JSON.stringify(outputs)).not.toContain(svc.url);
+      expect(lines.join('\n')).not.toContain(svc.url);
+      expect(lines.join('\n')).not.toContain('127.0.0.1');
+      expect(lines.join('\n')).toContain('Order ord-1 placed');
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('says the order may exist when the order request gets no answer', async () => {
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({
+        baseUrl: 'http://order-service.invalid',
+        fetch: async () => {
+          throw new DOMException('The operation timed out.', 'TimeoutError');
+        },
+      }),
+    });
+    const { ctx } = context(input, { orderToken: TOKEN });
+    await expect(action.handler(ctx)).rejects.toThrow(
+      /the order may have been placed: check your orders before retrying/,
+    );
+  });
+
+  it('succeeds with a warning when a 201 carries no order id', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': {
+        status: 201,
+        body: { kind: 'Order', status: { phase: 'Ordered' } },
+      },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    const { ctx, outputs, lines } = context(input, { orderToken: TOKEN });
+    try {
+      await action.handler(ctx);
+      expect(outputs).toEqual({ phase: 'Ordered' });
+      expect(lines.join('\n')).toMatch(/order is placed.*without its ID/);
+      expect(svc.seen).toHaveLength(1);
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('stops waiting at once on a 401 while polling', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+      'GET /api/v1/orders/ord-1': {
+        status: 401,
+        body: { error: 'token expired' },
+      },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+      pollIntervalMs: 1,
+    });
+    const { ctx, outputs, lines } = context(input, { orderToken: TOKEN });
+    try {
+      await action.handler(ctx);
+      expect(outputs.phase).toBe('Ordered');
+      expect(svc.seen.filter(r => r.method === 'GET')).toHaveLength(1);
+      expect(lines.filter(l => l.includes('sign in again'))).toHaveLength(1);
     } finally {
       svc.close();
     }

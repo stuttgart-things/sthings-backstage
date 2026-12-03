@@ -22,7 +22,10 @@ export interface OrderServiceResponse {
 export interface OrderServiceOptions {
   /** Base URL of machinery-order-service, e.g. https://orders.example.com. */
   baseUrl: string;
-  /** Base URL of its web UI for order links; defaults to baseUrl. */
+  /**
+   * Base URL of its web UI for order links. Unset: no order links, because
+   * baseUrl is internal and must not reach the task log or outputs.
+   */
   uiUrl?: string;
   /** Timeout per request in milliseconds. */
   timeoutMs?: number;
@@ -36,13 +39,13 @@ export interface OrderServiceOptions {
  */
 export class OrderServiceClient {
   readonly baseUrl: string;
-  readonly uiUrl: string;
+  readonly uiUrl?: string;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: OrderServiceOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.uiUrl = (options.uiUrl ?? options.baseUrl).replace(/\/+$/, '');
+    this.uiUrl = options.uiUrl?.replace(/\/+$/, '') || undefined;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.fetchFn = options.fetch ?? fetch;
   }
@@ -58,8 +61,9 @@ export class OrderServiceClient {
     });
   }
 
-  /** Link to the order's page in the order service UI. */
-  orderUrl(id: string): string {
+  /** Link to the order's page in the order service UI; undefined without uiUrl. */
+  orderUrl(id: string): string | undefined {
+    if (!this.uiUrl) return undefined;
     return `${this.uiUrl}/ui/orders/${encodeURIComponent(id)}`;
   }
 

@@ -32,7 +32,7 @@ export interface Config {
   machineryOrder?: {
     /** Base URL of the order service API (MACHINERY_ORDER_URL). */
     baseUrl?: string;
-    /** Base URL of its web UI for order links; defaults to baseUrl. */
+    /** Base URL of its web UI for order links (MACHINERY_ORDER_UI_URL); unset = no links. */
     uiUrl?: string;
   };
 }

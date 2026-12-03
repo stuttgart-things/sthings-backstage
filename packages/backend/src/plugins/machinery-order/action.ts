@@ -63,7 +63,12 @@ export function createMachineryOrderAction(
       output: {
         orderId: z => z.string().describe('ID of the order'),
         orderUrl: z =>
-          z.string().describe('Page of the order in the order service UI'),
+          z
+            .string()
+            .optional()
+            .describe(
+              'Page of the order in the order service UI (only with machineryOrder.uiUrl)',
+            ),
         phase: z =>
           z.string().describe('Phase of the order when the action ended'),
         pullRequestUrl: z =>
@@ -94,16 +99,27 @@ export function createMachineryOrderAction(
       ctx.logger.info(
         `Ordering ${template}${managementCluster ? ` on ${managementCluster}` : ''}`,
       );
-      const created = await client.call('/api/v1/orders', token, {
-        method: 'POST',
-        body: {
-          template,
-          parameters: parameters ?? {},
-          ...(managementCluster ? { managementCluster } : {}),
-          ...(reason ? { reason } : {}),
-          ...(autoMerge ? { autoMerge } : {}),
-        },
-      });
+      let created;
+      try {
+        created = await client.call('/api/v1/orders', token, {
+          method: 'POST',
+          body: {
+            template,
+            parameters: parameters ?? {},
+            ...(managementCluster ? { managementCluster } : {}),
+            ...(reason ? { reason } : {}),
+            ...(autoMerge ? { autoMerge } : {}),
+          },
+        });
+      } catch (e) {
+        // A timeout or a dropped connection says nothing about the order:
+        // the service may have created it before the answer got lost.
+        throw new Error(
+          `No answer from the order service (${
+            (e as Error).message
+          }); the order may have been placed: check your orders before retrying`,
+        );
+      }
       if (created.status !== 201) {
         const message = `The order service refused the order (${created.status}): ${errorMessage(created)}`;
         // Only a 400 is a problem with the input; 401, 403, 5xx are not.
@@ -113,14 +129,22 @@ export function createMachineryOrderAction(
 
       let order = created.body;
       const id: string = order?.metadata?.name;
-      if (!id)
-        throw new Error('The order service answered without an order ID');
+      if (!id) {
+        // The order exists (201), so failing would invite a second order.
+        ctx.logger.warn(
+          'The order is placed, but the order service answered without its ID; find it in your orders',
+        );
+        ctx.output('phase', order?.status?.phase || 'Ordered');
+        return;
+      }
       const orderUrl = client.orderUrl(id);
+      // Without uiUrl there is no link: baseUrl is internal.
+      const see = orderUrl ? `, see ${orderUrl}` : '';
       ctx.logger.info(
-        `Order ${id} placed by ${order?.spec?.requestedBy || 'unknown'}: ${orderUrl}`,
+        `Order ${id} placed by ${order?.spec?.requestedBy || 'unknown'}${see}`,
       );
       ctx.output('orderId', id);
-      ctx.output('orderUrl', orderUrl);
+      if (orderUrl) ctx.output('orderUrl', orderUrl);
 
       const prUrl = (o: any): string | undefined =>
         o?.status?.delivery?.pullRequest?.url || undefined;
@@ -139,6 +163,12 @@ export function createMachineryOrderAction(
           );
           if (r.status === 200) {
             order = r.body;
+          } else if (r.status === 401 || r.status === 403) {
+            // Retrying with the same token will not help.
+            ctx.logger.warn(
+              `Stopped waiting for the pull request of order ${id}: ${errorMessage(r)}`,
+            );
+            break;
           } else {
             ctx.logger.warn(`Reading order ${id}: ${errorMessage(r)}`);
           }
@@ -147,7 +177,7 @@ export function createMachineryOrderAction(
         ctx.logger.warn(
           `Stopped waiting for the pull request of order ${id}: ${
             (e as Error).message
-          }; the order is placed, see ${orderUrl}`,
+          }; the order is placed${see}`,
         );
       }
 
@@ -155,7 +185,9 @@ export function createMachineryOrderAction(
       ctx.output('phase', phase);
       if (phase === 'Failed' || phase === 'Cancelled') {
         throw new Error(
-          `Order ${id} is ${phase}: ${order?.status?.statusMessage || 'no message'} (${orderUrl})`,
+          `Order ${id} is ${phase}: ${order?.status?.statusMessage || 'no message'}${
+            orderUrl ? ` (${orderUrl})` : ''
+          }`,
         );
       }
       const url = prUrl(order);
@@ -164,7 +196,7 @@ export function createMachineryOrderAction(
         ctx.logger.info(`Pull request: ${url}`);
       } else {
         ctx.logger.info(
-          `Order ${id} is ${phase}; the pull request follows, see ${orderUrl}`,
+          `Order ${id} is ${phase}; the pull request follows${see}`,
         );
       }
     },
