@@ -5,11 +5,18 @@
  * @packageDocumentation
  */
 import { Box, Button, CircularProgress, Typography } from '@material-ui/core';
+import { useEffect } from 'react';
 import { isMachineryOrderError, MESSAGES } from './errors';
 import { OrderDataState } from './useOrderData';
 import { OrderTokenState } from './useOrderToken';
 
 export const SIGN_IN_LABEL = 'Sign in with ZITADEL';
+
+/**
+ * Shown when the auth API fails or the sign-in popup is closed or refused.
+ * The auth API's own text goes to the console only.
+ */
+export const SIGN_IN_FAILED = 'Sign-in failed. Try again.';
 
 export interface OrderFieldStatusProps {
   order: OrderTokenState;
@@ -34,14 +41,14 @@ function Problem({
   onAction,
   disabled,
 }: {
-  message?: string;
+  message: string;
   action?: string;
   onAction?: () => void;
   disabled?: boolean;
 }) {
   return (
     <Box display="flex" alignItems="center" flexWrap="wrap" style={{ gap: 16 }}>
-      {message && <Typography color="error">{message}</Typography>}
+      <Typography color="error">{message}</Typography>
       {action && onAction && (
         <Button
           variant="outlined"
@@ -66,6 +73,15 @@ export function OrderFieldStatus({
   retry,
   loadingText,
 }: OrderFieldStatusProps) {
+  const authError =
+    order.error && !isMachineryOrderError(order.error)
+      ? order.error
+      : undefined;
+  useEffect(() => {
+    // eslint-disable-next-line no-console
+    if (authError) console.debug('order sign-in failed:', authError.message);
+  }, [authError]);
+
   switch (order.status) {
     case 'notConfigured':
       return <Problem message={MESSAGES.notConfigured} />;
@@ -74,7 +90,7 @@ export function OrderFieldStatus({
     case 'error':
       return (
         <Problem
-          message={order.error?.message}
+          message={SIGN_IN_FAILED}
           action="Retry"
           onAction={() => {
             order.refresh();
@@ -88,7 +104,7 @@ export function OrderFieldStatus({
             <Typography color="error" gutterBottom>
               {isMachineryOrderError(order.error)
                 ? order.error.message
-                : `Sign-in failed: ${order.error.message}`}
+                : SIGN_IN_FAILED}
             </Typography>
           ) : (
             <Typography gutterBottom>
@@ -110,11 +126,14 @@ export function OrderFieldStatus({
     default:
       break;
   }
-  if (result.state === 'loading') return <Loading text={loadingText} />;
+  // Signed in: idle only for a moment before the read starts.
+  if (result.state === 'loading' || result.state === 'idle') {
+    return <Loading text={loadingText} />;
+  }
   if (result.state === 'error') {
     const e = result.error;
-    // A 401 for a token that was rejected meanwhile: the read with the new
-    // token starts with the next effect.
+    // A 401: the token is being rejected and the state becomes signedOut
+    // with the next render.
     if (isMachineryOrderError(e) && e.canSignIn) {
       return <Loading text={loadingText} />;
     }

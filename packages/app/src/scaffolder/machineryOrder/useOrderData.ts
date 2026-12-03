@@ -22,6 +22,15 @@ export type OrderDataState<T> =
   /** Usually a MachineryOrderError; its message is for the form. */
   | { state: 'error'; error: Error };
 
+interface Stored<T> {
+  token: string;
+  key: string;
+  result: OrderDataState<T>;
+}
+
+const IDLE = { state: 'idle' } as const;
+const LOADING = { state: 'loading' } as const;
+
 export interface OrderData<T> {
   result: OrderDataState<T>;
   /** Reads again with the same token (for errors with `canRetry`). */
@@ -38,36 +47,50 @@ export function useOrderData<T>(
   key: string | undefined,
   load: (token: string) => Promise<T>,
 ): OrderData<T> {
-  const { token, rejectToken } = order;
+  const { token } = order;
   const loadRef = useRef(load);
   loadRef.current = load;
+  // Read through a ref: the effect must not run again because the caller
+  // passes a new function.
+  const rejectRef = useRef(order.rejectToken);
+  rejectRef.current = order.rejectToken;
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<OrderDataState<T>>({ state: 'idle' });
+  // The result with the token and key it was read for: a result of an
+  // earlier token or key is never returned, not even for one render.
+  const [stored, setStored] = useState<Stored<T>>();
 
   useEffect(() => {
-    if (!token || key === undefined) {
-      setResult({ state: 'idle' });
-      return undefined;
-    }
+    if (!token || key === undefined) return undefined;
     let current = true;
-    setResult({ state: 'loading' });
+    const set = (result: OrderDataState<T>) => {
+      if (current) setStored({ token, key, result });
+    };
+    set({ state: 'loading' });
     loadRef.current(token).then(
-      data => {
-        if (current) setResult({ state: 'ready', data });
-      },
+      data => set({ state: 'ready', data }),
       e => {
         if (!current) return;
-        const error = e instanceof Error ? e : new Error(String(e));
-        setResult({ state: 'error', error });
+        set({
+          state: 'error',
+          error: e instanceof Error ? e : new Error(String(e)),
+        });
         // The service refused this token: never send it again.
-        if (isMachineryOrderError(e) && e.canSignIn) rejectToken(token);
+        if (isMachineryOrderError(e) && e.canSignIn) rejectRef.current(token);
       },
     );
     return () => {
       current = false;
     };
-  }, [token, key, attempt, rejectToken]);
+  }, [token, key, attempt]);
 
   const retry = useCallback(() => setAttempt(a => a + 1), []);
+  let result: OrderDataState<T>;
+  if (!token || key === undefined) {
+    result = IDLE;
+  } else if (!stored || stored.token !== token || stored.key !== key) {
+    result = LOADING;
+  } else {
+    result = stored.result;
+  }
   return { result, retry };
 }

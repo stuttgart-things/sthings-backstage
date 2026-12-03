@@ -29,7 +29,7 @@ import {
   Select,
   Typography,
 } from '@material-ui/core';
-import { ChangeEvent, useEffect, useMemo } from 'react';
+import { ChangeEvent, useEffect, useMemo, useRef } from 'react';
 import { useApi } from '@backstage/core-plugin-api';
 import { machineryOrderApiRef } from './api';
 import { CatalogCluster } from './effectiveSchema';
@@ -51,6 +51,10 @@ export const machineryOrderClusterValidation: CustomFieldValidator<string> = (
     validation.addError('Select a management cluster.');
   }
 };
+
+/** The cluster as the list shows it. */
+export const clusterLabel = (c: CatalogCluster) =>
+  c.lab ? `${c.name} (${c.lab})` : c.name;
 
 /** Why a cluster cannot be picked, or undefined when it can. */
 export function clusterUnavailable(c: CatalogCluster): string | undefined {
@@ -85,14 +89,26 @@ export const MachineryOrderClusterPicker = ({
     [result],
   );
 
-  // After a new template, or when the cluster is no longer ready, a value
-  // that cannot be ordered on is dropped.
+  // The template the value was picked (or loaded with the form) for. A
+  // value is only valid for that template: when the template changes, it
+  // is dropped at once, also when the read for the new template fails, so
+  // the form cannot go on with a cluster of another template. While the
+  // same template is loading or its read failed, the value stays.
+  const valueTemplate = useRef(templateName);
   useEffect(() => {
-    if (!formData) return;
-    const clear = () => onChange(undefined as unknown as string);
-    if (!templateName) {
+    if (!formData) {
+      valueTemplate.current = templateName;
+      return;
+    }
+    const clear = () => {
+      valueTemplate.current = templateName;
+      onChange(undefined as unknown as string);
+    };
+    if (!templateName || valueTemplate.current !== templateName) {
       clear();
     } else if (result.state === 'ready') {
+      // The template's list, as useOrderData returns results of the
+      // current template only.
       const c = clusters.find(x => x.name === formData);
       if (!c || clusterUnavailable(c)) clear();
     }
@@ -142,19 +158,20 @@ export const MachineryOrderClusterPicker = ({
         labelId={`${id}-label`}
         id={id}
         value={selected ? selected.name : ''}
-        renderValue={v => String(v ?? '')}
-        onChange={(e: ChangeEvent<{ value: unknown }>) =>
-          onChange(e.target.value as string)
-        }
+        renderValue={v => {
+          const c = clusters.find(x => x.name === v);
+          return c ? clusterLabel(c) : '';
+        }}
+        onChange={(e: ChangeEvent<{ value: unknown }>) => {
+          valueTemplate.current = templateName;
+          onChange(e.target.value as string);
+        }}
       >
         {clusters.map(c => {
           const why = clusterUnavailable(c);
           return (
             <MenuItem key={c.name} value={c.name} disabled={!!why}>
-              <ListItemText
-                primary={c.lab ? `${c.name} (${c.lab})` : c.name}
-                secondary={why}
-              />
+              <ListItemText primary={clusterLabel(c)} secondary={why} />
             </MenuItem>
           );
         })}

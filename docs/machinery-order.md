@@ -201,7 +201,8 @@ instead of a list:
 | State | Shown |
 |---|---|
 | `machineryOrder.zitadelProjectId` unset | Ordering is not configured in this instance. |
-| No ZITADEL session | "Sign in with ZITADEL" (disabled while the popup is open) |
+| No ZITADEL session | "Sign in with ZITADEL" (disabled while the popup is open); signing in from one field signs in the others, too |
+| Auth API error, sign-in closed or refused | Sign-in failed. Try again. (with "Retry" or the sign-in button) |
 | 401 | The sign-in-expired message and "Sign in with ZITADEL"; the refused token is not sent again |
 | 502, 504, 503 of the identity service | The message and "Retry" |
 | Other errors | The message of the [error table](#frontend-token-client-errors) |
@@ -223,13 +224,15 @@ template: `managementClusters` of `GET /api/orders/templates/:name`. The
 service filtered them for the template and the user (cordoned, allowed kinds,
 the user's `management_cluster` values); `/management-clusters` would list
 clusters the order is refused on. A cluster with `ready: false` is shown
-disabled with its `readyMessage`. Value: the cluster name; it is dropped when
-the template changes and the cluster is not offered for it, or no longer
-ready.
+disabled with its `readyMessage`. Value: the cluster name. It belongs to the
+template it was picked for: when the template changes or is emptied it is
+dropped at once (also when the new template cannot be read), and when the
+template's list no longer offers it as ready. While the same template loads
+or its read fails, it stays.
 
 | `ui:options` | Default | |
 |---|---|---|
-| `templateField` | `template` | The form field (same form, top level) with the template name |
+| `templateField` | `template` | The form field with the template name: on this or an earlier step, but a top-level key (no nested path) |
 
 Both fields refuse an empty value in their validation; mark them `required`
 as well, so an untouched field is refused, too.

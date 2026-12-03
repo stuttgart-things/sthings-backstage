@@ -1,7 +1,13 @@
 import { ComponentType } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MockConfigApi, TestApiProvider } from '@backstage/test-utils';
-import { configApiRef } from '@backstage/core-plugin-api';
+import { configApiRef, SessionState } from '@backstage/core-plugin-api';
 import { oidcAuthApiRef } from '../../apis';
 import { machineryOrderApiRef, MachineryOrderApi } from './api';
 import { CatalogTemplate } from './effectiveSchema';
@@ -76,7 +82,7 @@ function renderField(Field: ComponentType<any>, setup: Setup = {}) {
     rawErrors: [],
     ...setup.props,
   };
-  const view = render(
+  const tree = (p: Record<string, unknown>) => (
     <TestApiProvider
       apis={[
         [configApiRef, config],
@@ -84,11 +90,28 @@ function renderField(Field: ComponentType<any>, setup: Setup = {}) {
         [machineryOrderApiRef, orderApi],
       ]}
     >
-      <Field {...props} />
-    </TestApiProvider>,
+      <Field {...p} />
+    </TestApiProvider>
   );
-  return { ...view, getAccessToken, orderApi, onChange, props };
+  const view = render(tree(props));
+  /** Renders the same field again with other props (state is kept). */
+  const update = (more: Record<string, unknown>) =>
+    view.rerender(tree({ ...props, ...more }));
+  return { ...view, update, getAccessToken, orderApi, onChange, props };
 }
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets pending promises and effects run. */
+const settle = () => act(() => new Promise(r => setTimeout(r, 50)));
 
 /** Opens the MUI select of the field. */
 function openSelect() {
@@ -283,5 +306,250 @@ describe('MachineryOrderClusterPicker', () => {
     ).toBeEnabled();
     await new Promise(r => setTimeout(r, 50));
     expect(orderApi.getTemplate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MachineryOrderTemplatePicker states', () => {
+  it('keeps a valid value while loading and on an error', async () => {
+    const d = deferred<any>();
+    const listTemplates = jest.fn(() => d.promise);
+    const { onChange } = renderField(MachineryOrderTemplatePicker, {
+      orderApi: api({ listTemplates }),
+      props: { formData: 'vm' },
+    });
+    expect(await screen.findByText('Loading templates...')).toBeInTheDocument();
+    d.reject(toMachineryOrderError(502, undefined));
+    expect(
+      await screen.findByText(
+        'The order service is not reachable. Try again later.',
+      ),
+    ).toBeInTheDocument();
+    await settle();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      503,
+      { error: 'issuer unreachable' },
+      'The identity service is unavailable. Try again later.',
+      true,
+    ],
+    [
+      503,
+      { error: 'the order service is not configured (machineryOrder.baseUrl)' },
+      'Ordering is not configured in this instance.',
+      false,
+    ],
+  ])('shows a %s answer', async (status, body, message, retry) => {
+    renderField(MachineryOrderTemplatePicker, {
+      orderApi: api({
+        listTemplates: jest.fn(async () => {
+          throw toMachineryOrderError(status, body);
+        }),
+      }),
+    });
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(!!screen.queryByRole('button', { name: 'Retry' })).toBe(retry);
+  });
+
+  it('offers retry when the auth API fails, and asks again', async () => {
+    const token = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('auth backend down'))
+      .mockResolvedValue('token-1');
+    const debug = jest.spyOn(console, 'debug').mockImplementation(() => {});
+    const { orderApi } = renderField(MachineryOrderTemplatePicker, { token });
+    expect(
+      await screen.findByText('Sign-in failed. Try again.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/auth backend down/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(orderApi.listTemplates).toHaveBeenCalledWith('token-1'),
+    );
+    expect(token).toHaveBeenCalledTimes(2);
+    debug.mockRestore();
+  });
+});
+
+describe('MachineryOrderClusterPicker states', () => {
+  const vm = { formContext: { formData: { template: 'vm' } } };
+
+  it('says so when ordering is not configured', async () => {
+    const { orderApi } = renderField(MachineryOrderClusterPicker, {
+      projectId: undefined,
+      props: vm,
+    });
+    expect(
+      await screen.findByText('Ordering is not configured in this instance.'),
+    ).toBeInTheDocument();
+    expect(orderApi.getTemplate).not.toHaveBeenCalled();
+  });
+
+  it('offers sign-in when signed out', async () => {
+    const { orderApi } = renderField(MachineryOrderClusterPicker, {
+      token: jest.fn(async () => ''),
+      props: vm,
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Sign in with ZITADEL' }),
+    ).toBeEnabled();
+    expect(orderApi.getTemplate).not.toHaveBeenCalled();
+  });
+
+  it('keeps a valid value while loading and on an error', async () => {
+    const d = deferred<CatalogTemplate>();
+    const getTemplate = jest.fn(() => d.promise);
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: api({ getTemplate }),
+      props: { ...vm, formData: 'mc-a' },
+    });
+    expect(
+      await screen.findByText('Loading management clusters...'),
+    ).toBeInTheDocument();
+    d.reject(toMachineryOrderError(502, undefined));
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }),
+    ).toBeInTheDocument();
+    await settle();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('drops the value on a new template and ignores the old answer', async () => {
+    const first = deferred<CatalogTemplate>();
+    const getTemplate = jest.fn((name: string) =>
+      name === 'vm' ? first.promise : Promise.resolve(DB),
+    );
+    const { onChange, update } = renderField(MachineryOrderClusterPicker, {
+      orderApi: api({ getTemplate }),
+      props: { ...vm, formData: 'mc-a' },
+    });
+    await waitFor(() =>
+      expect(getTemplate).toHaveBeenCalledWith('vm', 'token-1'),
+    );
+    update({ formContext: { formData: { template: 'db' } } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(undefined));
+    expect(
+      await screen.findByText(
+        'No management cluster takes orders of this template.',
+      ),
+    ).toBeInTheDocument();
+    // The answer for the old template arrives late: not shown.
+    await act(async () => first.resolve(VM));
+    await settle();
+    expect(
+      screen.getByText('No management cluster takes orders of this template.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('mc-a')).not.toBeInTheDocument();
+  });
+
+  it('drops the value when the new template cannot be read', async () => {
+    const getTemplate = jest.fn(async (name: string) => {
+      if (name === 'vm') return VM;
+      throw toMachineryOrderError(403, { error: 'not yours' });
+    });
+    const { onChange, update } = renderField(MachineryOrderClusterPicker, {
+      orderApi: api({ getTemplate }),
+      props: { ...vm, formData: 'mc-a' },
+    });
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+    expect(onChange).not.toHaveBeenCalled();
+    update({ formContext: { formData: { template: 'db' } } });
+    expect(await screen.findByText('Not yours.')).toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+
+  it('drops the value when the template field is emptied', async () => {
+    const { onChange, update } = renderField(MachineryOrderClusterPicker, {
+      props: { ...vm, formData: 'mc-a' },
+    });
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+    update({ formContext: { formData: {} } });
+    expect(
+      await screen.findByText('Select a template first.'),
+    ).toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+
+  it('shows the selected cluster like the list', async () => {
+    const withLab = template('vm', {}, [
+      { name: 'mc-a', lab: 'lab-1', ready: true },
+    ]);
+    renderField(MachineryOrderClusterPicker, {
+      orderApi: api({ getTemplate: jest.fn(async () => withLab) }),
+      props: { ...vm, formData: 'mc-a' },
+    });
+    expect(
+      await screen.findByRole('button', { name: /mc-a \(lab-1\)/ }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('both pickers on one form', () => {
+  it('one sign-in is enough for both fields', async () => {
+    const listeners = new Set<(s: SessionState) => void>();
+    let signedIn = false;
+    const getAccessToken = jest.fn(async (_s: string[], opts: any) => {
+      if (opts?.instantPopup) {
+        signedIn = true;
+        listeners.forEach(fn => fn(SessionState.SignedIn));
+      }
+      return signedIn ? 'token-1' : '';
+    });
+    const authApi = {
+      getAccessToken,
+      sessionState$: () => ({
+        subscribe: (fn: (s: SessionState) => void) => {
+          listeners.add(fn);
+          return { unsubscribe: () => listeners.delete(fn), closed: false };
+        },
+      }),
+    };
+    const orderApi = api();
+    const common = {
+      onChange: jest.fn(),
+      schema: {},
+      uiSchema: {},
+      rawErrors: [],
+      formContext: { formData: { template: 'vm' } },
+    };
+    render(
+      <TestApiProvider
+        apis={[
+          [
+            configApiRef,
+            new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
+          ],
+          [oidcAuthApiRef, authApi as any],
+          [machineryOrderApiRef, orderApi],
+        ]}
+      >
+        <MachineryOrderTemplatePicker
+          {...(common as any)}
+          idSchema={{ $id: 't' }}
+        />
+        <MachineryOrderClusterPicker
+          {...(common as any)}
+          idSchema={{ $id: 'c' }}
+        />
+      </TestApiProvider>,
+    );
+    const buttons = await screen.findAllByRole('button', {
+      name: 'Sign in with ZITADEL',
+    });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    await waitFor(() =>
+      expect(orderApi.getTemplate).toHaveBeenCalledWith('vm', 'token-1'),
+    );
+    expect(orderApi.listTemplates).toHaveBeenCalledWith('token-1');
+    expect(
+      screen.queryByRole('button', { name: 'Sign in with ZITADEL' }),
+    ).not.toBeInTheDocument();
+    // One popup only.
+    expect(
+      getAccessToken.mock.calls.filter(c => c[1]?.instantPopup),
+    ).toHaveLength(1);
   });
 });
