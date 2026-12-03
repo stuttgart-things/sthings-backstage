@@ -1,3 +1,10 @@
+# [1.44.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.43.0...v1.44.0) (2026-12-03)
+
+
+### Features
+
+* **app:** New Frontend System in hybrid mode, OAuth login for MCP clients ([#284](https://github.com/stuttgart-things/sthings-backstage/issues/284) phase 1) ([#299](https://github.com/stuttgart-things/sthings-backstage/issues/299)) ([256f4c5](https://github.com/stuttgart-things/sthings-backstage/commit/256f4c5e21bde43b0b7aa750216a7b851ab4119a)), closes [#95](https://github.com/stuttgart-things/sthings-backstage/issues/95)
+
 # [1.43.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.42.0...v1.43.0) (2026-12-03)
 
 
