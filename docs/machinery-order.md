@@ -41,7 +41,7 @@ steps:
     input:
       template: ${{ parameters.template }}
       parameters: ${{ parameters.params }}
-      managementCluster: ${{ parameters.managementCluster }}
+      managementCluster: ${{ parameters.managementCluster }}  # optional; unset = the service's default
       reason: ${{ parameters.reason }}
       # autoMerge: true          # only if a rule of the cluster allows it (403 otherwise)
       # waitSeconds: 60          # wait for the pull request; 0 = do not wait
@@ -81,7 +81,14 @@ Failures end the task with the service's own message:
   is taken: the message of the order and the link to it.
 
 The order itself continues when the action stops waiting: without a PR within
-`waitSeconds` the task succeeds with `phase` and the order link.
+`waitSeconds` the task succeeds with `phase` and the order link. The same holds
+when reading the order fails while waiting (network, 5xx, timeout): once the
+service has answered 201 the order exists, so the task logs a warning and
+succeeds with `orderId`, `orderUrl` and the phase known so far. A retry would
+otherwise order twice.
+
+Only a 400 fails as an input error; other refusals fail as a plain error. The
+task log names the order and its UI link, not the internal service URL.
 
 ## Backend plugin `orders`
 
@@ -100,7 +107,8 @@ Backstage's own token never reaches the service.
 Status and body of the service are passed through, so a field can show 400
 field errors, "login expired" (401) and "identity provider unavailable"
 (503) itself instead of an empty list. Without `X-Order-Token`: 401, the
-service is not called. Service unreachable: 502.
+service is not called. Service unreachable: 502 with a generic message; the
+cause is only logged in the backend.
 
 This is option (i) of #291: no unauthenticated proxy route and no header the
 order service would have to accept besides `Authorization`.
