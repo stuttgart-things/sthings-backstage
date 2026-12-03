@@ -35,6 +35,8 @@ const template = {
 };
 
 describe('MachineryOrderClient', () => {
+  beforeEach(() => discoveryApi.getBaseUrl.mockClear());
+
   it('lists the templates with the token in X-Order-Token', async () => {
     const list = { kind: 'TemplateList', items: [template] };
     const { fetch, client: c } = client(answer(200, list));
@@ -139,6 +141,59 @@ describe('MachineryOrderClient', () => {
     const { client: c } = client(answer(200, '<html>login</html>'));
     await expect(c.listTemplates('tok')).rejects.toMatchObject({
       kind: 'unknown',
+      message: MESSAGES.unexpectedAnswer,
     });
   });
+
+  it('refuses a 204', async () => {
+    const { client: c } = client(answer(204, undefined));
+    await expect(c.getOrder('ord-1', 'tok')).rejects.toMatchObject({
+      kind: 'unknown',
+      status: 204,
+      message: MESSAGES.unexpectedAnswer,
+    });
+  });
+
+  it('maps a 503 that is not JSON (a proxy) to unreachable', async () => {
+    const { client: c } = client(
+      answer(503, '<html>Service Unavailable</html>'),
+    );
+    await expect(c.listTemplates('tok')).rejects.toMatchObject({
+      kind: 'unreachable',
+      status: 503,
+    });
+  });
+
+  it('maps a 504 to unreachable', async () => {
+    const { client: c } = client(answer(504, undefined));
+    await expect(c.listTemplates('tok')).rejects.toMatchObject({
+      kind: 'unreachable',
+    });
+  });
+
+  it('encodes an order ID', async () => {
+    const { fetch, client: c } = client(
+      answer(200, { metadata: { name: 'x' } }),
+    );
+    await c.getOrder('a b/c', 'tok');
+    expect(fetch.mock.calls[0][0]).toBe(
+      'http://backstage/api/orders/orders/a%20b%2Fc',
+    );
+  });
+
+  it.each(['', '.', '..'])(
+    'refuses %j as a name without calling',
+    async name => {
+      const { fetch, client: c } = client(answer(200, template));
+      await expect(c.getTemplate(name, 'tok')).rejects.toMatchObject({
+        kind: 'invalid',
+        message: 'Invalid template name.',
+      });
+      await expect(c.getOrder(name, 'tok')).rejects.toMatchObject({
+        kind: 'invalid',
+        message: 'Invalid order ID.',
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 });

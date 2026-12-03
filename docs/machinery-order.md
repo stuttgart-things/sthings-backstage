@@ -142,7 +142,10 @@ urn:zitadel:iam:org:project:roles
 
 It is asked for without a popup. Without a ZITADEL session the hook reports
 `signedOut` and offers `signIn()`, which a field calls from a "Sign in with
-ZITADEL" button. There is no fallback to a service token. The token goes in
+ZITADEL" button. There is no fallback to a service token. After a 401 the
+field calls `rejectToken(token)` and offers `signIn()`: `refresh()` would only
+return the same cached token, and a rejected token that comes back is reported
+as `signedOut`, not `signedIn`. The token goes in
 `X-Order-Token` and in the scaffolder secret `orderToken`, never in the form
 data.
 
@@ -174,12 +177,15 @@ message for the form, so a field never shows an empty list:
 |---|---|---|
 | 401 | `signInExpired` | Your sign-in has expired. Sign in again to continue. (offers sign-in) |
 | 503 from Backstage (`machineryOrder.baseUrl` unset) | `notConfigured` | Ordering is not configured in this instance. |
-| 503 from the service (issuer unreachable) | `identityUnavailable` | The identity service is unavailable. Try again later. |
+| 503 from the service (JSON `error`: issuer unreachable) | `identityUnavailable` | The identity service is unavailable. Try again later. |
 | 501 from the service (no template catalog) | `notConfigured` | Ordering from the catalog is not configured in the order service. |
-| 502, or no answer | `unreachable` | The order service is not reachable. Try again later. |
+| 502, 504, 503 without a JSON `error` (a proxy), or no answer | `unreachable` | The order service is not reachable. Try again later. |
 | 403, 404 | `forbidden`, `notFound` | The service's message |
 | 400 | `invalid` | The service's message; per-parameter errors in `fields` |
+| Other status | `unknown` | The order service answered with an unexpected error (HTTP n). |
+| 2xx that is not JSON (e.g. 204) | `unknown` | Unexpected answer from the order service. |
 
 The two 503s are told apart by the body: Backstage's own says `the order
-service is not configured`. The message of a 502 is not shown, as it may name
-internal hosts.
+service is not configured`. The service's message of a 502 or an unexpected
+error is not shown, as it may name internal hosts; it stays in
+`serviceMessage`. A name or ID of `''`, `.` or `..` is refused before the call.

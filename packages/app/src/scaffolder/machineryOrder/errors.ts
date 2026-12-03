@@ -14,7 +14,9 @@
  *
  * The order service answers 503 only when the identity provider (the
  * token issuer) cannot be reached, 501 when its template catalog is not
- * configured, 502 when its own upstream fails.
+ * configured, 502 when its own upstream fails. Its errors are JSON with a
+ * string `error`; a 502, 503 or 504 without one comes from a proxy in
+ * between (e.g. while Backstage restarts) and counts as unreachable.
  *
  * Every error becomes a {@link MachineryOrderError} with a message for the
  * form: the fields show it instead of an empty list.
@@ -30,7 +32,7 @@ export type MachineryOrderErrorKind =
   | 'identityUnavailable'
   /** 503 from Backstage or 501 from the service: ordering is off. */
   | 'notConfigured'
-  /** 502 or no answer at all. */
+  /** 502, 504, a 503 that is not the service's, or no answer at all. */
   | 'unreachable'
   /** 403 */
   | 'forbidden'
@@ -38,7 +40,7 @@ export type MachineryOrderErrorKind =
   | 'notFound'
   /** 400; per-parameter messages in `fields`. */
   | 'invalid'
-  /** Anything else, including an answer that is not JSON. */
+  /** Anything else, including a 2xx that is not JSON. */
   | 'unknown';
 
 /**
@@ -57,6 +59,7 @@ export const MESSAGES = {
   forbidden: 'You are not allowed to do this.',
   notFound: 'Not found.',
   invalid: 'Some values are invalid.',
+  unexpectedAnswer: 'Unexpected answer from the order service.',
 } as const;
 
 export interface MachineryOrderErrorOptions {
@@ -133,6 +136,9 @@ export function toMachineryOrderError(
   status: number,
   body: unknown,
 ): MachineryOrderError {
+  // Only a string `error` counts: Backstage's own auth answers a 401 with
+  // an object `error` ({ name, message }), which still maps to
+  // signInExpired below.
   const serviceMessage = bodyMessage(body);
   const fields = bodyFields(body);
   const opts = { status, serviceMessage, fields };
@@ -165,13 +171,22 @@ export function toMachineryOrderError(
         kind: 'notConfigured',
       });
     case 502:
+    case 504:
       // The service's own 502 may name internal hosts: not shown.
       return new MachineryOrderError(MESSAGES.unreachable, {
         ...opts,
         kind: 'unreachable',
       });
     case 503:
-      if (serviceMessage?.startsWith(NOT_CONFIGURED_PREFIX)) {
+      if (serviceMessage === undefined) {
+        // Not the service's or the router's answer (no JSON `error`): a
+        // proxy in between, e.g. while Backstage restarts.
+        return new MachineryOrderError(MESSAGES.unreachable, {
+          ...opts,
+          kind: 'unreachable',
+        });
+      }
+      if (serviceMessage.startsWith(NOT_CONFIGURED_PREFIX)) {
         return new MachineryOrderError(MESSAGES.notConfigured, {
           ...opts,
           kind: 'notConfigured',
@@ -182,13 +197,26 @@ export function toMachineryOrderError(
         kind: 'identityUnavailable',
       });
     default:
+      // serviceMessage may name internal hosts (e.g. a 500 "dial tcp
+      // host:443"): kept on the error, not shown.
       return new MachineryOrderError(
-        `The order service answered with HTTP ${status}${
-          serviceMessage ? `: ${serviceMessage}` : ''
-        }`,
+        `The order service answered with an unexpected error (HTTP ${status}).`,
         { ...opts, kind: 'unknown' },
       );
   }
+}
+
+/** The error for a 2xx that is not a JSON object (e.g. 204, an HTML page). */
+export function unexpectedAnswer(status: number): MachineryOrderError {
+  return new MachineryOrderError(MESSAGES.unexpectedAnswer, {
+    kind: 'unknown',
+    status,
+  });
+}
+
+/** The error for a name or ID the routes cannot take (``, `.`, `..`). */
+export function invalidName(what: string): MachineryOrderError {
+  return new MachineryOrderError(`Invalid ${what}.`, { kind: 'invalid' });
 }
 
 /** The error when the request got no answer (network error, aborted). */

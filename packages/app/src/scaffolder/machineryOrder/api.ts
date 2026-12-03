@@ -22,7 +22,12 @@ import {
   FetchApi,
 } from '@backstage/core-plugin-api';
 import { CatalogTemplate, CatalogTemplateList } from './effectiveSchema';
-import { networkError, toMachineryOrderError } from './errors';
+import {
+  invalidName,
+  networkError,
+  toMachineryOrderError,
+  unexpectedAnswer,
+} from './errors';
 
 /** Backend plugin ID of the `orders` routes. */
 export const ORDERS_PLUGIN_ID = 'orders';
@@ -76,6 +81,16 @@ export const machineryOrderApiRef = createApiRef<MachineryOrderApi>({
   id: 'app.machinery-order',
 });
 
+/**
+ * name as one path segment. `.` and `..` are refused: the URL parser
+ * collapses dot segments, which encodeURIComponent leaves as they are, so
+ * they would reach another route.
+ */
+function segment(name: string, what: string): string {
+  if (name === '' || name === '.' || name === '..') throw invalidName(what);
+  return encodeURIComponent(name);
+}
+
 export class MachineryOrderClient implements MachineryOrderApi {
   private readonly discoveryApi: DiscoveryApi;
   private readonly fetchApi: FetchApi;
@@ -89,16 +104,16 @@ export class MachineryOrderClient implements MachineryOrderApi {
     return this.get('/templates', token);
   }
 
-  getTemplate(name: string, token: string): Promise<CatalogTemplate> {
-    return this.get(`/templates/${encodeURIComponent(name)}`, token);
+  async getTemplate(name: string, token: string): Promise<CatalogTemplate> {
+    return this.get(`/templates/${segment(name, 'template name')}`, token);
   }
 
   listManagementClusters(token: string): Promise<ManagementClusterList> {
     return this.get('/management-clusters', token);
   }
 
-  getOrder(id: string, token: string): Promise<MachineryOrder> {
-    return this.get(`/orders/${encodeURIComponent(id)}`, token);
+  async getOrder(id: string, token: string): Promise<MachineryOrder> {
+    return this.get(`/orders/${segment(id, 'order ID')}`, token);
   }
 
   private async get<T>(path: string, token: string): Promise<T> {
@@ -126,8 +141,8 @@ export class MachineryOrderClient implements MachineryOrderApi {
     }
     if (!res.ok) throw toMachineryOrderError(res.status, body);
     if (body === undefined || body === null || typeof body !== 'object') {
-      // A 2xx that is not JSON, e.g. an HTML page of a proxy in between.
-      throw toMachineryOrderError(res.status, undefined);
+      // A 2xx that is not JSON (204, an HTML page of a proxy in between).
+      throw unexpectedAnswer(res.status);
     }
     return body as T;
   }

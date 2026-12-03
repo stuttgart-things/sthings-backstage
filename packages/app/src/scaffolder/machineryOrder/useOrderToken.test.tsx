@@ -30,6 +30,7 @@ function sessionStates() {
         };
       },
     }),
+    listeners: () => listeners.size,
     set(s: SessionState) {
       current = s;
       listeners.forEach(fn => fn(s));
@@ -56,6 +57,14 @@ function setup(projectId: string | undefined, getAccessToken: jest.Mock) {
     </TestApiProvider>
   );
   return { session, ...renderHook(() => useOrderToken(), { wrapper }) };
+}
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>(r => {
+    resolve = r;
+  });
+  return { promise, resolve };
 }
 
 describe('orderTokenScopes', () => {
@@ -162,4 +171,81 @@ describe('useOrderToken', () => {
       expect(getAccessToken).not.toHaveBeenCalled();
     },
   );
+
+  it('reports a rejected token as signed out, also when it comes back', async () => {
+    let token = 'tok';
+    const getAccessToken = jest.fn(async () => token);
+    const { result } = setup('123', getAccessToken);
+    await waitFor(() => expect(result.current.status).toBe('signedIn'));
+
+    act(() => result.current.rejectToken('tok'));
+    expect(result.current.status).toBe('signedOut');
+    expect(result.current.token).toBeUndefined();
+    expect(result.current.error).toMatchObject({
+      kind: 'signInExpired',
+      canSignIn: true,
+    });
+
+    // The cached token comes back: still signed out, no 401 loop.
+    await act(() => result.current.refresh());
+    expect(result.current.status).toBe('signedOut');
+    await act(() => result.current.signIn());
+    expect(result.current.status).toBe('signedOut');
+
+    token = 'tok2';
+    await act(() => result.current.signIn());
+    expect(result.current.status).toBe('signedIn');
+    expect(result.current.token).toBe('tok2');
+  });
+
+  it('ignores a second signIn() while one runs', async () => {
+    const popup = deferred<string>();
+    const getAccessToken = jest.fn(
+      (_s: string[], o: { instantPopup?: boolean }) =>
+        o.instantPopup ? popup.promise : Promise.resolve(''),
+    );
+    const { result } = setup('123', getAccessToken);
+    await waitFor(() => expect(result.current.status).toBe('signedOut'));
+
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.signIn();
+    });
+    expect(result.current.signingIn).toBe(true);
+    await act(() => result.current.signIn());
+    const popups = getAccessToken.mock.calls.filter(c => c[1].instantPopup);
+    expect(popups).toHaveLength(1);
+
+    await act(async () => {
+      popup.resolve('tok');
+      await first;
+    });
+    expect(result.current.signingIn).toBe(false);
+    expect(result.current.status).toBe('signedIn');
+  });
+
+  it('drops an older answer that arrives after a newer one', async () => {
+    const answers = [deferred<string>(), deferred<string>()];
+    let n = 0;
+    const getAccessToken = jest.fn(() => answers[n++].promise);
+    const { result } = setup('123', getAccessToken);
+    // On mount: one call, and one more for the replayed session state.
+    expect(getAccessToken).toHaveBeenCalledTimes(2);
+
+    await act(async () => answers[1].resolve('new'));
+    expect(result.current.token).toBe('new');
+    await act(async () => answers[0].resolve('old'));
+    expect(result.current.token).toBe('new');
+  });
+
+  it('drops answers after unmount and unsubscribes', async () => {
+    const answer = deferred<string>();
+    const getAccessToken = jest.fn(() => answer.promise);
+    const { result, session, unmount } = setup('123', getAccessToken);
+    expect(session.listeners()).toBe(1);
+    unmount();
+    expect(session.listeners()).toBe(0);
+    await act(async () => answer.resolve('tok'));
+    expect(result.current.status).toBe('loading');
+  });
 });

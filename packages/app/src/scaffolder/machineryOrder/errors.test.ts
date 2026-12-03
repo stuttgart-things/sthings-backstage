@@ -2,8 +2,10 @@ import {
   MESSAGES,
   MachineryOrderError,
   isMachineryOrderError,
+  invalidName,
   networkError,
   toMachineryOrderError,
+  unexpectedAnswer,
 } from './errors';
 
 describe('toMachineryOrderError', () => {
@@ -30,7 +32,19 @@ describe('toMachineryOrderError', () => {
       'identityUnavailable',
       MESSAGES.identityUnavailable,
     ],
-    [503, undefined, 'identityUnavailable', MESSAGES.identityUnavailable],
+    // No JSON `error`: a proxy in between, not the service.
+    [503, undefined, 'unreachable', MESSAGES.unreachable],
+    [503, {}, 'unreachable', MESSAGES.unreachable],
+    [504, undefined, 'unreachable', MESSAGES.unreachable],
+    // Backstage's own auth: `error` is an object.
+    [
+      401,
+      {
+        error: { name: 'AuthenticationError', message: 'Missing credentials' },
+      },
+      'signInExpired',
+      MESSAGES.signInExpired,
+    ],
     [
       501,
       { error: 'the template catalog is not configured' },
@@ -67,11 +81,16 @@ describe('toMachineryOrderError', () => {
     [400, { error: 'invalid name' }, 'invalid', 'Invalid name.'],
     [
       500,
-      { error: 'boom' },
+      { error: 'dial tcp internal-host:443: connection refused' },
       'unknown',
-      'The order service answered with HTTP 500: boom',
+      'The order service answered with an unexpected error (HTTP 500).',
     ],
-    [418, undefined, 'unknown', 'The order service answered with HTTP 418'],
+    [
+      418,
+      undefined,
+      'unknown',
+      'The order service answered with an unexpected error (HTTP 418).',
+    ],
   ])('%i %j -> %s', (status, body, kind, message) => {
     const err = toMachineryOrderError(status, body);
     expect(err).toBeInstanceOf(MachineryOrderError);
@@ -107,6 +126,7 @@ describe('toMachineryOrderError', () => {
   it('says what may help', () => {
     expect(toMachineryOrderError(401, {}).canSignIn).toBe(true);
     expect(toMachineryOrderError(401, {}).canRetry).toBe(false);
+    expect(toMachineryOrderError(503, { error: 'x' }).canRetry).toBe(true);
     expect(toMachineryOrderError(503, {}).canRetry).toBe(true);
     expect(toMachineryOrderError(502, {}).canRetry).toBe(true);
     expect(
@@ -115,6 +135,28 @@ describe('toMachineryOrderError', () => {
       }).canRetry,
     ).toBe(false);
     expect(toMachineryOrderError(403, {}).canSignIn).toBe(false);
+  });
+});
+
+it('keeps the service message of an unexpected error off the UI', () => {
+  const err = toMachineryOrderError(500, {
+    error: 'dial tcp internal-host:443',
+  });
+  expect(err.message).not.toMatch(/internal-host/);
+  expect(err.serviceMessage).toBe('dial tcp internal-host:443');
+});
+
+describe('unexpectedAnswer and invalidName', () => {
+  it('have messages for the form', () => {
+    expect(unexpectedAnswer(204)).toMatchObject({
+      kind: 'unknown',
+      status: 204,
+      message: MESSAGES.unexpectedAnswer,
+    });
+    expect(invalidName('order ID')).toMatchObject({
+      kind: 'invalid',
+      message: 'Invalid order ID.',
+    });
   });
 });
 
