@@ -131,6 +131,31 @@ and `/.well-known/oauth-protected-resource/...` reachable on the backend's
 public host. The static token keeps working next to it; whether to keep it
 as a fallback is decided in #277.
 
+**On instances, set `allowedClientIdPatterns` explicitly** instead of relying
+on the default list (which also admits VS Code, ChatGPT Codex and Cursor).
+Allow only the clients that are meant to sign in, e.g. Claude:
+
+```yaml
+auth:
+  clientIdMetadataDocuments:
+    enabled: true
+    allowedClientIdPatterns:
+      - 'https://claude.ai/*'
+```
+
+The backend's own CLI client (`<backend>/api/auth/.well-known/oauth-client/cli.json`)
+stays allowed regardless; the auth backend always admits it.
+
+**Open question for #277: what can the issued token do?** It is not settled
+whether a token issued through CIMD is limited to `mcp-actions` or is a full
+Backstage user token for every plugin. In the local test below the same token
+was also accepted by the catalog API (`/api/catalog/entities`), so it does not
+look limited to `mcp-actions`; the other plugins, the scaffolder in
+particular, were not checked. If it is a full user token, an approved client
+can do whatever the user can, including placing orders once ordering runs
+through the portal with the user's identity (#291), and the consent page is
+the only gate. Settle this before enabling CIMD beyond read-only use.
+
 Tested locally (dev app, guest sign-in) with the backend's own CLI client
 (`<backend>/api/auth/.well-known/oauth-client/cli.json`): consent page,
 code, token for `user:development/guest`, MCP `initialize` and `tools/list`
