@@ -180,6 +180,13 @@ scaffolder:
 claimMachinery:
   apiUrl: ${CLAIM_MACHINERY_API_URL:-https://claim-api.dev-infra-pre.sthings-vsphere.labul.sva.de}
 
+# machinery-order-service (#291): the action machinery-order:create and
+# /api/orders. Unset = off. uiUrl (links to the order page) defaults to baseUrl.
+# A private CA goes in NODE_EXTRA_CA_CERTS; TLS is always verified.
+machineryOrder:
+  baseUrl: ${MACHINERY_ORDER_URL:-}
+  uiUrl: ${MACHINERY_ORDER_UI_URL:-}
+
 catalog:
   import:
     entityFilename: catalog-info.yaml

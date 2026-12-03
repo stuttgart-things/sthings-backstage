@@ -8,6 +8,10 @@
 
 import { createBackend } from '@backstage/backend-defaults';
 import { vmInfoPlugin } from '@stuttgart-things/backstage-plugin-catalog-backend-module-sthings-vms';
+import {
+  machineryOrderScaffolderModule,
+  ordersPlugin,
+} from './plugins/machinery-order/plugin';
 
 const backend = createBackend();
 
@@ -26,6 +30,13 @@ backend.add(import('@roadiehq/scaffolder-backend-module-utils/new-backend'));
 
 // claim-machinery scaffolder module
 backend.add(import('./plugins/scaffolder-claim-machinery'));
+
+// Ordering through machinery-order-service (#291): the action
+// machinery-order:create and /api/orders for the scaffolder fields, both with
+// the user's own ZITADEL token. Off (clear error, 503) unless
+// machineryOrder.baseUrl is set. See docs/machinery-order.md.
+backend.add(machineryOrderScaffolderModule);
+backend.add(ordersPlugin);
 
 // yaml-utils scaffolder module
 backend.add(import('./plugins/scaffolder-yaml-utils'));
