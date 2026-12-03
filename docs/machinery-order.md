@@ -15,9 +15,10 @@ Code: `packages/backend/src/plugins/machinery-order/`.
 | Backend plugin `orders` (`/api/orders/*`) | Read routes for the scaffolder fields, forwarding the token |
 
 Status: the backend side, and in the app the client for `/api/orders/*`, the
-token hook and the error messages ([Frontend](#frontend-token-client-errors)).
-The fields that build the form from the service (`GET /api/v1/templates`) and
-the generic template "Order from the catalog" follow.
+token hook and the error messages ([Frontend](#frontend-token-client-errors)),
+and the template and cluster pickers ([Fields](#fields-template-and-cluster)).
+The parameter field that builds the form from the service's schema and the
+generic template "Order from the catalog" follow.
 
 ## Configuration
 
@@ -189,3 +190,63 @@ The two 503s are told apart by the body: Backstage's own says `the order
 service is not configured`. The service's message of a 502 or an unexpected
 error is not shown, as it may name internal hosts; it stays in
 `serviceMessage`. A name or ID of `''`, `.` or `..` is refused before the call.
+
+## Fields: template and cluster
+
+Registered as scaffolder field extensions (legacy
+`createScaffolderFieldExtension`, like the other fields of this app). Both
+get the token from the token hook, never put it into the form data, and show
+instead of a list:
+
+| State | Shown |
+|---|---|
+| `machineryOrder.zitadelProjectId` unset | Ordering is not configured in this instance. |
+| No ZITADEL session | "Sign in with ZITADEL" (disabled while the popup is open) |
+| 401 | The sign-in-expired message and "Sign in with ZITADEL"; the refused token is not sent again |
+| 502, 504, 503 of the identity service | The message and "Retry" |
+| Other errors | The message of the [error table](#frontend-token-client-errors) |
+
+A field reads once per token and template; a new read needs a new token
+(sign-in) or "Retry".
+
+**`MachineryOrderTemplatePicker`** lists the templates of
+`GET /api/orders/templates`, which the service already reduced to what the
+user may order, with title and description. Value: the template name. A value
+the list does not offer is dropped.
+
+| `ui:options` | Default | |
+|---|---|---|
+| `tags` | all | Offer only templates with one of these tags (list or comma-separated) |
+
+**`MachineryOrderClusterPicker`** lists the management clusters of the chosen
+template: `managementClusters` of `GET /api/orders/templates/:name`. The
+service filtered them for the template and the user (cordoned, allowed kinds,
+the user's `management_cluster` values); `/management-clusters` would list
+clusters the order is refused on. A cluster with `ready: false` is shown
+disabled with its `readyMessage`. Value: the cluster name; it is dropped when
+the template changes and the cluster is not offered for it, or no longer
+ready.
+
+| `ui:options` | Default | |
+|---|---|---|
+| `templateField` | `template` | The form field (same form, top level) with the template name |
+
+Both fields refuse an empty value in their validation; mark them `required`
+as well, so an untouched field is refused, too.
+
+```yaml
+parameters:
+  - title: What
+    required: [template, managementCluster]
+    properties:
+      template:
+        title: Template
+        type: string
+        ui:field: MachineryOrderTemplatePicker
+      managementCluster:
+        title: Management cluster
+        type: string
+        ui:field: MachineryOrderClusterPicker
+        ui:options:
+          templateField: template
+```
