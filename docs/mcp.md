@@ -6,9 +6,9 @@ what a VM is doing right now. Built on
 [Backstage MCP Actions](https://backstage.io/docs/ai/mcp-actions)
 (`@backstage/plugin-mcp-actions-backend`). Tracking issue: #277.
 
-**Read-only.** Until the portal has per-user login for MCP clients (needs the
-New Frontend System, #277 phase 3), clients use a static token, and only
-reading actions are offered.
+**Read-only.** Clients sign in as the user with OAuth ([Per-user login
+(OAuth)](#per-user-login-oauth), #284 phase 1) or use a static
+[token](#token). Only reading actions are offered until #277 phase 3.
 
 ## How it works
 
@@ -79,6 +79,64 @@ backend:
 lists the providers the instance can ask live. It asks at most 4 VMs at a
 time, at most 100 per call, and lists a VM it could not ask with
 `found: false` and the reason, also when filtering by status.
+
+## Per-user login (OAuth)
+
+Since the app runs on the New Frontend System (hybrid, #284 phase 1), MCP
+clients can sign in **as the user** instead of using the static token. The
+tool calls then run with the user's identity, so the permission policy
+applies: a developer does not see platform-only templates or other people's
+private orders.
+
+How it works (Client ID Metadata Documents, CIMD):
+
+1. The client calls `/api/mcp-actions/v1` without a token and gets 401. It
+   finds the authorization server through
+   `<backend>/.well-known/oauth-protected-resource/api/mcp-actions/v1`
+   (`authorization_servers: [<backend>/api/auth]`).
+2. It opens `<backend>/api/auth/v1/authorize` with its `client_id`, a URL of
+   its metadata document (Claude Code: under `https://claude.ai/`), and a
+   loopback redirect. The backend fetches that document.
+3. The browser shows the consent page of `@backstage/plugin-auth` at
+   `/oauth2/authorize/:sessionId` ("<client> wants to access your sthings
+   account"); the user is signed in to the portal as usual and clicks
+   **Authorize**.
+4. The client exchanges the code (PKCE) for a Backstage user token and sends
+   it as `Authorization: Bearer`.
+
+Configuration (top-level `auth`, **not** `backend.auth`):
+
+```yaml
+auth:
+  clientIdMetadataDocuments:
+    enabled: true
+    # optional, replaces the defaults (Claude, VS Code, ChatGPT Codex, Cursor
+    # and the backend's own CLI client):
+    # allowedClientIdPatterns: ['https://claude.ai/*']
+    # optional, default loopback addresses only:
+    # allowedRedirectUriPatterns: ['http://localhost:*', 'http://127.0.0.1:*']
+```
+
+Client side, e.g. Claude Code: add the server without a header and sign in
+when asked:
+
+```bash
+claude mcp add --transport http sthings-portal https://<portal-host>/api/mcp-actions/v1
+```
+
+For an instance this needs, in its own config (it does not read the image's
+`app-config.yaml`): the `auth.clientIdMetadataDocuments` block above, egress
+from the backend to the client's metadata host (`claude.ai` for Claude Code),
+and `/.well-known/oauth-protected-resource/...` reachable on the backend's
+public host. The static token keeps working next to it; whether to keep it
+as a fallback is decided in #277.
+
+Tested locally (dev app, guest sign-in) with the backend's own CLI client
+(`<backend>/api/auth/.well-known/oauth-client/cli.json`): consent page,
+code, token for `user:development/guest`, MCP `initialize` and `tools/list`
+with that token, and the catalog through the same token without a
+platform-only template that the service token sees. Not yet tested with
+Claude Code against an instance.
 
 ## Token
 
