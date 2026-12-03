@@ -1,3 +1,10 @@
+# [1.45.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.44.0...v1.45.0) (2026-12-03)
+
+
+### Features
+
+* **app:** effective schema logic for machinery orders ([#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)) ([#302](https://github.com/stuttgart-things/sthings-backstage/issues/302)) ([844e296](https://github.com/stuttgart-things/sthings-backstage/commit/844e296b239096f914996281be636d823bcaca9d))
+
 # [1.44.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.43.0...v1.44.0) (2026-12-03)
 
 
