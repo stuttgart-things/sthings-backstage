@@ -17,4 +17,4 @@ if (typeof globalThis.crypto?.randomUUID !== 'function') {
     }) as `${string}-${string}-${string}-${string}-${string}`;
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<App />);
+ReactDOM.createRoot(document.getElementById('root')!).render(App);

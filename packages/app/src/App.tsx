@@ -36,14 +36,19 @@ import {
   templateGroups,
 } from './scaffolder';
 
-import { createApp } from '@backstage/app-defaults';
-import { AppRouter, FlatRoutes } from '@backstage/core-app-api';
+import { createApp } from '@backstage/frontend-defaults';
 import {
-  AlertDisplay,
-  OAuthRequestDialog,
-  SignInPage,
-  SignInProviderConfig,
-} from '@backstage/core-components';
+  convertLegacyAppOptions,
+  convertLegacyAppRoot,
+} from '@backstage/core-compat-api';
+import {
+  AppRootElementBlueprint,
+  createFrontendModule,
+} from '@backstage/frontend-plugin-api';
+import { TranslationBlueprint } from '@backstage/plugin-app-react';
+import authPlugin from '@backstage/plugin-auth';
+import { AppRouter, FlatRoutes } from '@backstage/core-app-api';
+import { SignInPage, SignInProviderConfig } from '@backstage/core-components';
 import {
   githubAuthApiRef,
   useApi,
@@ -66,7 +71,10 @@ import { OfferingsPage } from './components/offerings/OfferingsPage';
 import { RequirePermission } from '@backstage/plugin-permission-react';
 import { SignalsDisplay } from '@backstage/plugin-signals';
 
-const app = createApp({
+// New Frontend System in hybrid mode (#284 phase 1): the legacy app options
+// and route tree are converted into features; pages, the entity page and the
+// scaffolder field extensions stay legacy until phase 2.
+const legacyOptions = convertLegacyAppOptions({
   apis,
   // /devtools is built from the plugins' content components, not their
   // routable pages, so the app never discovers these plugins from the routes
@@ -74,18 +82,6 @@ const app = createApp({
   // stay unregistered: the page crashed with "No implementation available for
   // apiRef{plugin.devtools.service}". Registering the plugins adds them.
   plugins: [devToolsPlugin, catalogUnprocessedEntitiesPlugin],
-  __experimentalTranslations: {
-    resources: [
-      {
-        $$type: '@backstage/TranslationMessages' as const,
-        id: 'catalog',
-        full: false,
-        messages: {
-          'indexPage.title': 'using modularity to speed up parallel builds',
-        },
-      },
-    ],
-  },
   themes: [
     {
       id: 'sthings-light',
@@ -106,23 +102,6 @@ const app = createApp({
       ),
     },
   ],
-  bindRoutes({ bind }) {
-    bind(catalogPlugin.externalRoutes, {
-      createComponent: scaffolderPlugin.routes.root,
-      viewTechDoc: techdocsPlugin.routes.docRoot,
-      createFromTemplate: scaffolderPlugin.routes.selectedTemplate,
-    });
-    bind(apiDocsPlugin.externalRoutes, {
-      registerApi: catalogImportPlugin.routes.importPage,
-    });
-    bind(scaffolderPlugin.externalRoutes, {
-      registerComponent: catalogImportPlugin.routes.importPage,
-      viewTechDoc: techdocsPlugin.routes.docRoot,
-    });
-    bind(orgPlugin.externalRoutes, {
-      catalogIndex: catalogPlugin.routes.catalogIndex,
-    });
-  },
   components: {
     // Config-driven SignInPage: GitHub stays always-on; OIDC (Zitadel) is
     // appended only when `app.auth.oidcEnabled=true` in app-config. The
@@ -223,13 +202,62 @@ const routes = (
   </FlatRoutes>
 );
 
-export default app.createRoot(
-  <>
-    <AlertDisplay />
-    <OAuthRequestDialog />
-    <SignalsDisplay />
-    <AppRouter>
-      <Root>{routes}</Root>
-    </AppRouter>
-  </>,
-);
+// What the conversion drops: elements beside AppRouter. AlertDisplay and
+// OAuthRequestDialog come with the app plugin; SignalsDisplay and the catalog
+// translation need extensions of their own.
+const appExtensions = createFrontendModule({
+  pluginId: 'app',
+  extensions: [
+    AppRootElementBlueprint.make({
+      name: 'signals-display',
+      params: { element: <SignalsDisplay /> },
+    }),
+    TranslationBlueprint.make({
+      name: 'catalog',
+      params: {
+        resource: {
+          $$type: '@backstage/TranslationMessages' as const,
+          id: 'catalog',
+          full: false,
+          messages: {
+            'indexPage.title': 'using modularity to speed up parallel builds',
+          },
+        },
+      },
+    }),
+  ],
+});
+
+const app = createApp({
+  features: [
+    // Consent page for OAuth clients (CIMD), e.g. MCP clients signing in as
+    // the user (/oauth2/authorize/:sessionId, docs/mcp.md).
+    authPlugin,
+    legacyOptions,
+    appExtensions,
+    ...convertLegacyAppRoot(
+      <AppRouter>
+        <Root>{routes}</Root>
+      </AppRouter>,
+    ),
+  ],
+  bindRoutes({ bind }) {
+    bind(catalogPlugin.externalRoutes, {
+      createComponent: scaffolderPlugin.routes.root,
+      viewTechDoc: techdocsPlugin.routes.docRoot,
+      createFromTemplate: scaffolderPlugin.routes.selectedTemplate,
+    });
+    bind(apiDocsPlugin.externalRoutes, {
+      registerApi: catalogImportPlugin.routes.importPage,
+    });
+    bind(scaffolderPlugin.externalRoutes, {
+      registerComponent: catalogImportPlugin.routes.importPage,
+      viewTechDoc: techdocsPlugin.routes.docRoot,
+    });
+    bind(orgPlugin.externalRoutes, {
+      catalogIndex: catalogPlugin.routes.catalogIndex,
+    });
+  },
+});
+
+export default app.createRoot();

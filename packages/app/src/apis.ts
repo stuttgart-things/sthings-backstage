@@ -5,7 +5,6 @@ import {
 } from '@backstage/integration-react';
 import {
   AnyApiFactory,
-  alertApiRef,
   configApiRef,
   createApiFactory,
   createApiRef,
@@ -20,7 +19,6 @@ import {
   storageApiRef,
 } from '@backstage/core-plugin-api';
 import { VisitsStorageApi, visitsApiRef } from '@backstage/plugin-home';
-import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { OAuth2 } from '@backstage/core-app-api';
 import { ragAiApiRef, RoadieRagAiClient } from '@roadiehq/rag-ai';
 
@@ -51,39 +49,6 @@ export const apis: AnyApiFactory[] = [
     factory: ({ configApi }) => ScmIntegrationsApi.fromConfig(configApi),
   }),
   ScmAuth.createDefaultApiFactory(),
-  // Bridge the new-frontend-system ToastApi (core.toast) onto the legacy
-  // AlertApi so plugins built against the new frontend system work in this
-  // legacy createApp() runtime. @backstage/plugin-notifications'
-  // NotificationsSidebarItem calls useApi(toastApiRef), which is otherwise
-  // unbound here and throws NotImplementedError. The legacy app already
-  // renders AlertDisplay, so forwarded toasts surface in the standard
-  // snackbar. Mapping follows the AlertMessage deprecation guide.
-  createApiFactory({
-    api: toastApiRef,
-    deps: { alertApi: alertApiRef },
-    factory: ({ alertApi }) => ({
-      post(toast) {
-        const severity = (
-          {
-            neutral: 'info',
-            info: 'info',
-            success: 'success',
-            warning: 'warning',
-            danger: 'error',
-          } as const
-        )[toast.status ?? 'success'];
-        const message = [toast.title, toast.description]
-          .filter(part => typeof part === 'string' && part.length > 0)
-          .join(' — ');
-        alertApi.post({
-          message: message || 'Notification',
-          severity,
-          display: toast.timeout ? 'transient' : 'permanent',
-        });
-        return { close() {} };
-      },
-    }),
-  }),
   // Roadie RAG-AI ("Ask AI"). ragAiPlugin brings this factory itself, but the
   // legacy createApp() only collects plugin APIs from the route tree, and
   // SidebarRagModal sits in Root's sidebar -- without this, opening it throws

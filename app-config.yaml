@@ -139,6 +139,14 @@ techdocs:
 auth:
   # see https://backstage.io/docs/auth/ to learn about auth providers
   environment: development
+  # OAuth for MCP clients (#284 phase 1, docs/mcp.md): Claude Code, VS Code,
+  # Cursor sign in as the user via Client ID Metadata Documents and the
+  # consent page of @backstage/plugin-auth (/oauth2/authorize/:sessionId), so
+  # the permission policy applies to their tool calls. Top-level auth, not
+  # backend.auth. Redirects default to loopback addresses (CLI clients). The
+  # instances need this in their own config.
+  clientIdMetadataDocuments:
+    enabled: true
   providers:
     # See https://backstage.io/docs/auth/guest/provider
     guest: {}
