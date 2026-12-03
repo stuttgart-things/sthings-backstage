@@ -195,6 +195,9 @@ claimMachinery:
 machineryOrder:
   baseUrl: ${MACHINERY_ORDER_URL:-}
   uiUrl: ${MACHINERY_ORDER_UI_URL:-}
+  # ZITADEL project of the order service: the fields ask for the user's
+  # token with its audience and roles (frontend-visible, not a secret).
+  zitadelProjectId: ${MACHINERY_ORDER_ZITADEL_PROJECT_ID:-}
 
 catalog:
   import:

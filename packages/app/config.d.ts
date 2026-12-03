@@ -24,4 +24,16 @@ export interface Config {
      */
     enabled?: boolean | string;
   };
+  /** machinery-order-service (#291, docs/machinery-order.md). */
+  machineryOrder?: {
+    /**
+     * ID of the ZITADEL project the order service accepts tokens for
+     * (MACHINERY_ORDER_ZITADEL_PROJECT_ID). The order fields ask for the
+     * user's access token with this project's audience and roles. Unset:
+     * the fields say ordering is not configured. baseUrl and uiUrl stay
+     * backend-only (packages/backend/config.d.ts).
+     * @visibility frontend
+     */
+    zitadelProjectId?: string;
+  };
 }

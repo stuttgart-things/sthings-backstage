@@ -21,6 +21,10 @@ import {
 import { VisitsStorageApi, visitsApiRef } from '@backstage/plugin-home';
 import { OAuth2 } from '@backstage/core-app-api';
 import { ragAiApiRef, RoadieRagAiClient } from '@roadiehq/rag-ai';
+import {
+  MachineryOrderClient,
+  machineryOrderApiRef,
+} from './scaffolder/machineryOrder/api';
 
 // Generic OIDC auth API — used to talk to any OIDC IdP configured under
 // auth.providers.oidc in app-config (today: Zitadel for the PR-preview auth
@@ -64,6 +68,13 @@ export const apis: AnyApiFactory[] = [
     },
     factory: ({ configApi, discoveryApi, fetchApi, identityApi }) =>
       new RoadieRagAiClient({ configApi, discoveryApi, fetchApi, identityApi }),
+  }),
+  // Backend plugin `orders` for the machinery order fields (#291).
+  createApiFactory({
+    api: machineryOrderApiRef,
+    deps: { discoveryApi: discoveryApiRef, fetchApi: fetchApiRef },
+    factory: ({ discoveryApi, fetchApi }) =>
+      new MachineryOrderClient({ discoveryApi, fetchApi }),
   }),
   createApiFactory({
     api: oidcAuthApiRef,

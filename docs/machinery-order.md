@@ -14,9 +14,10 @@ Code: `packages/backend/src/plugins/machinery-order/`.
 | Action `machinery-order:create` | `POST /api/v1/orders` with the token from the scaffolder secret `orderToken`, then waits for the pull request |
 | Backend plugin `orders` (`/api/orders/*`) | Read routes for the scaffolder fields, forwarding the token |
 
-Status: the backend side. The fields that fetch the token and build the form
-from the service (`GET /api/v1/templates`), and the generic template "Order
-from the catalog", follow with the New Frontend System (#284 phase 1).
+Status: the backend side, and in the app the client for `/api/orders/*`, the
+token hook and the error messages ([Frontend](#frontend-token-client-errors)).
+The fields that build the form from the service (`GET /api/v1/templates`) and
+the generic template "Order from the catalog" follow.
 
 ## Configuration
 
@@ -24,7 +25,12 @@ from the catalog", follow with the New Frontend System (#284 phase 1).
 machineryOrder:
   baseUrl: ${MACHINERY_ORDER_URL}        # unset = off
   uiUrl: ${MACHINERY_ORDER_UI_URL}       # links to the order page; unset = no links
+  zitadelProjectId: ${MACHINERY_ORDER_ZITADEL_PROJECT_ID}  # frontend: token audience
 ```
+
+`baseUrl` and `uiUrl` are backend-only. `zitadelProjectId` is visible to the
+frontend: the ID of the ZITADEL project the order service accepts tokens for.
+Unset, the fields say ordering is not configured.
 
 TLS is always verified. A private CA goes in `NODE_EXTRA_CA_CERTS`.
 
@@ -120,3 +126,60 @@ plain name (e.g. `..`) gives 400; the service is not called.
 
 This is option (i) of #291: no unauthenticated proxy route and no header the
 order service would have to accept besides `Authorization`.
+
+## Frontend: token, client, errors
+
+Code: `packages/app/src/scaffolder/machineryOrder/`.
+
+**Token** (`useOrderToken.ts`). The user's ZITADEL access token comes from
+the app's OIDC auth API (`oidcAuthApiRef`) with the scopes
+
+```
+openid
+urn:zitadel:iam:org:project:id:<zitadelProjectId>:aud
+urn:zitadel:iam:org:project:roles
+```
+
+It is asked for without a popup. Without a ZITADEL session the hook reports
+`signedOut` and offers `signIn()`, which a field calls from a "Sign in with
+ZITADEL" button. There is no fallback to a service token. The token goes in
+`X-Order-Token` and in the scaffolder secret `orderToken`, never in the form
+data.
+
+So that signing in once is enough, set the same scopes as
+`additionalScopes` of the OIDC provider in the instance's auth config; the
+token from sign-in then already carries them:
+
+```yaml
+auth:
+  providers:
+    oidc:
+      production: # the instance's auth.environment
+        additionalScopes:
+          - urn:zitadel:iam:org:project:id:<zitadelProjectId>:aud
+          - urn:zitadel:iam:org:project:roles
+```
+
+The order service verifies JWTs, so the Backstage application in ZITADEL
+must issue JWT access tokens, not opaque ones.
+
+**Client** (`api.ts`, `machineryOrderApiRef`). The read routes of the backend
+plugin `orders`, with the token per call. Orders are placed by the action, not
+by the client.
+
+**Errors** (`errors.ts`). Every failure is a `MachineryOrderError` with a
+message for the form, so a field never shows an empty list:
+
+| Answer | Kind | Message |
+|---|---|---|
+| 401 | `signInExpired` | Your sign-in has expired. Sign in again to continue. (offers sign-in) |
+| 503 from Backstage (`machineryOrder.baseUrl` unset) | `notConfigured` | Ordering is not configured in this instance. |
+| 503 from the service (issuer unreachable) | `identityUnavailable` | The identity service is unavailable. Try again later. |
+| 501 from the service (no template catalog) | `notConfigured` | Ordering from the catalog is not configured in the order service. |
+| 502, or no answer | `unreachable` | The order service is not reachable. Try again later. |
+| 403, 404 | `forbidden`, `notFound` | The service's message |
+| 400 | `invalid` | The service's message; per-parameter errors in `fields` |
+
+The two 503s are told apart by the body: Backstage's own says `the order
+service is not configured`. The message of a 502 is not shown, as it may name
+internal hosts.
