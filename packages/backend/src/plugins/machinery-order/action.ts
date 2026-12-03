@@ -33,7 +33,13 @@ export function createMachineryOrderAction(
         parameters: z =>
           z.record(z.any()).optional().describe('Template parameters'),
         managementCluster: z =>
-          z.string().min(1).describe('Management cluster the order goes to'),
+          z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'Management cluster the order goes to (unset: the service picks its default)',
+            ),
         reason: z =>
           z.string().max(500).optional().describe('Why the order is placed'),
         autoMerge: z =>
@@ -83,23 +89,26 @@ export function createMachineryOrderAction(
       const { template, parameters, managementCluster, reason, autoMerge } =
         ctx.input;
 
+      // No service URL here: baseUrl is internal and the task log is shown
+      // to the user; the order's UI link is logged once the order exists.
       ctx.logger.info(
-        `Ordering ${template} on ${managementCluster} at ${client.baseUrl}`,
+        `Ordering ${template}${managementCluster ? ` on ${managementCluster}` : ''}`,
       );
       const created = await client.call('/api/v1/orders', token, {
         method: 'POST',
         body: {
           template,
           parameters: parameters ?? {},
-          managementCluster,
+          ...(managementCluster ? { managementCluster } : {}),
           ...(reason ? { reason } : {}),
           ...(autoMerge ? { autoMerge } : {}),
         },
       });
       if (created.status !== 201) {
-        throw new InputError(
-          `The order service refused the order (${created.status}): ${errorMessage(created)}`,
-        );
+        const message = `The order service refused the order (${created.status}): ${errorMessage(created)}`;
+        // Only a 400 is a problem with the input; 401, 403, 5xx are not.
+        if (created.status === 400) throw new InputError(message);
+        throw new Error(message);
       }
 
       let order = created.body;
@@ -115,21 +124,31 @@ export function createMachineryOrderAction(
 
       const prUrl = (o: any): string | undefined =>
         o?.status?.delivery?.pullRequest?.url || undefined;
+      // The order exists from here on: failing the task now would make a
+      // retry order twice. Errors while waiting are logged, not thrown.
       const deadline = Date.now() + (ctx.input.waitSeconds ?? 60) * 1000;
-      while (!prUrl(order) && Date.now() < deadline) {
-        const phase = order?.status?.phase;
-        if (phase === 'Failed' || phase === 'Cancelled') break;
-        if (ctx.signal?.aborted) break;
-        await sleep(pollIntervalMs);
-        const r = await client.call(
-          `/api/v1/orders/${encodeURIComponent(id)}`,
-          token,
-        );
-        if (r.status === 200) {
-          order = r.body;
-        } else {
-          ctx.logger.warn(`Reading order ${id}: ${errorMessage(r)}`);
+      try {
+        while (!prUrl(order) && Date.now() < deadline) {
+          const phase = order?.status?.phase;
+          if (phase === 'Failed' || phase === 'Cancelled') break;
+          if (ctx.signal?.aborted) break;
+          await sleep(pollIntervalMs);
+          const r = await client.call(
+            `/api/v1/orders/${encodeURIComponent(id)}`,
+            token,
+          );
+          if (r.status === 200) {
+            order = r.body;
+          } else {
+            ctx.logger.warn(`Reading order ${id}: ${errorMessage(r)}`);
+          }
         }
+      } catch (e) {
+        ctx.logger.warn(
+          `Stopped waiting for the pull request of order ${id}: ${
+            (e as Error).message
+          }; the order is placed, see ${orderUrl}`,
+        );
       }
 
       const phase: string = order?.status?.phase || 'Ordered';

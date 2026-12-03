@@ -18196,6 +18196,7 @@ __metadata:
     "@roadiehq/rag-ai-storage-pgvector": "npm:^3.1.0"
     "@roadiehq/scaffolder-backend-module-utils": "npm:^4.0.0"
     "@stuttgart-things/backstage-plugin-catalog-backend-module-sthings-vms": "workspace:^"
+    "@types/express": "npm:^4.17.6"
     "@types/fs-extra": "npm:^11.0.0"
     app: "link:../app"
     better-sqlite3: "npm:^13.0.0"

@@ -357,7 +357,7 @@ export const claimMachineryRenderMultipleAction = (options: { config: Config }) 
           for (const claimName of claimNames) {
             const entry = `- ${claimName}`;
             if (!kustomContent.includes(entry)) {
-              kustomContent = kustomContent.trimEnd() + `\n  ${entry}\n`;
+              kustomContent = `${kustomContent.trimEnd()}\n  ${entry}\n`;
             }
           }
 

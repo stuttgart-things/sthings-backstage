@@ -59,12 +59,9 @@ export function createOrdersRouter(
         const r = await client.call(path(req), token);
         res.status(r.status).json(r.body ?? {});
       } catch (e) {
+        // The cause may name internal hosts: log it, answer generically.
         logger.warn(`order service ${req.path}: ${(e as Error).message}`);
-        error(
-          res,
-          502,
-          `the order service is not reachable: ${(e as Error).message}`,
-        );
+        error(res, 502, 'the order service is not reachable');
       }
     };
 

@@ -228,6 +228,10 @@ describe('createOrdersRouter', () => {
         headers: { 'X-Order-Token': TOKEN },
       });
       expect(res.status).toBe(502);
+      // The cause stays in the server log; the browser gets no details.
+      expect(await res.json()).toEqual({
+        error: 'the order service is not reachable',
+      });
     } finally {
       s.close();
     }
@@ -265,7 +269,7 @@ describe('machinery-order:create', () => {
   const input = {
     template: 'minio-bucket',
     parameters: { name: 'b1' },
-    managementCluster: 'labul',
+    managementCluster: 'mgmt-a',
     reason: 'test',
   };
 
@@ -302,7 +306,91 @@ describe('machinery-order:create', () => {
         phase: 'PROpen',
         pullRequestUrl: 'https://github.com/x/y/pull/7',
       });
-      expect(lines.join('\n')).not.toContain(TOKEN);
+      const log = lines.join('\n');
+      expect(log).not.toContain(TOKEN);
+      // The internal service URL stays out of the task log; the UI link is in.
+      expect(log).not.toContain(svc.url);
+      expect(log).toContain('https://orders.example/ui/orders/ord-1');
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('leaves out managementCluster when it is not set', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    const { managementCluster: _, ...withoutCluster } = input;
+    const { ctx, outputs } = context(
+      { ...withoutCluster, waitSeconds: 0 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(svc.seen[0].body).toEqual(withoutCluster);
+      expect(svc.seen[0].body).not.toHaveProperty('managementCluster');
+      expect(outputs.orderId).toBe('ord-1');
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('sends managementCluster when it is set', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    const { ctx } = context(
+      { ...input, waitSeconds: 0 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(svc.seen[0].body.managementCluster).toBe('mgmt-a');
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('succeeds with the order when waiting for the pull request fails', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+      'GET /api/v1/orders/ord-1': { status: 200, body: order('Placed') },
+    });
+    // The first status read works, the second one hits a network error.
+    let reads = 0;
+    const flaky: typeof fetch = async (url, init) => {
+      if ((init?.method ?? 'GET') === 'GET' && ++reads > 1) {
+        throw new TypeError('fetch failed');
+      }
+      return fetch(url, init);
+    };
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({
+        baseUrl: svc.url,
+        uiUrl: 'https://orders.example',
+        fetch: flaky,
+      }),
+      pollIntervalMs: 1,
+    });
+    const { ctx, outputs, lines } = context(input, { orderToken: TOKEN });
+    try {
+      await action.handler(ctx);
+      expect(outputs).toEqual({
+        orderId: 'ord-1',
+        orderUrl: 'https://orders.example/ui/orders/ord-1',
+        phase: 'Placed',
+      });
+      expect(lines.join('\n')).toMatch(
+        /Stopped waiting for the pull request of order ord-1: fetch failed/,
+      );
+      // Exactly one order: nothing is posted again.
+      expect(svc.seen.filter(r => r.method === 'POST')).toHaveLength(1);
     } finally {
       svc.close();
     }
@@ -323,8 +411,29 @@ describe('machinery-order:create', () => {
     });
     const { ctx } = context(input, { orderToken: TOKEN });
     try {
-      await expect(action.handler(ctx)).rejects.toThrow(
+      const err = await action.handler(ctx).catch(e => e);
+      expect(err.name).toBe('InputError');
+      expect(err.message).toBe(
         'The order service refused the order (400): invalid parameters (size: must be one of S, M)',
+      );
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('fails with a plain error, not an input error, on other statuses', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 503, body: { error: 'idp down' } },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    const { ctx } = context(input, { orderToken: TOKEN });
+    try {
+      const err = await action.handler(ctx).catch(e => e);
+      expect(err.name).toBe('Error');
+      expect(err.message).toMatch(
+        /refused the order \(503\): the identity provider or the order service is unavailable/,
       );
     } finally {
       svc.close();
