@@ -356,8 +356,8 @@ once (`errors.ts`). A failed call is then handled by the provider's answer:
 - anything else: the batch (or TechDocs entity) counts as failed, the run goes on.
 
 Rejections that look systematic (e.g. a wrong model) also stop the run: more than
-`max(3, catalogBatchSize)` rejected entities, or both halves of a catalog batch
-rejected. Failures are logged with error class and HTTP status, not the provider's
+`max(3, min(10, catalogBatchSize))` rejected entities (catalog and TechDocs) in one run.
+Failures are logged with error class and HTTP status, not the provider's
 message (it may quote the input). The summary line counts rejected and failed entities
 and lists up to 10 rejected refs.
 

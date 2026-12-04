@@ -671,45 +671,52 @@ describe('runIndexing with a provider that refuses some requests', () => {
       batchSize: 20,
     });
     const result = await runIndexing(deps);
-    expect(result.rejected).toHaveLength(12);
-    expect(result.stopped).toBeUndefined();
+    // threshold 10: the 11th rejection stops the run
+    expect(result.rejected).toHaveLength(11);
+    expect(result.stopped).toBe('rejections');
     const summary = info.mock.calls.at(-1)?.[0] as string;
-    expect(summary).toContain('rejected 12 (tech-docs:component:default/c00, ');
-    expect(summary).toContain(', +2 more)');
+    expect(summary).toContain('rejected 11 (tech-docs:component:default/c00, ');
+    expect(summary).toContain(', +1 more)');
   });
 
-  it('stops when both halves of a batch are rejected', async () => {
-    const { deps, warn, createEmbeddings } = refusingSetup({
-      names: names(30),
-      docs: ['c00'],
-      rejected: names(30),
-      batchSize: 10,
+  it('skips two bad entities in different halves of a batch', async () => {
+    const { deps } = refusingSetup({
+      names: names(20),
+      rejected: ['c02', 'c15'],
+      batchSize: 20,
     });
     const result = await runIndexing(deps);
 
-    expect(result.stopped).toBe('rejections');
-    // the batch and its two halves; no further batch, no TechDocs
-    expect(createEmbeddings).toHaveBeenCalledTimes(3);
-    expect(result.rejected).toEqual([]);
-    expect(
-      warn.mock.calls.filter(([m]) => String(m).includes('stopping')),
-    ).toHaveLength(1);
+    expect(result.stopped).toBeUndefined();
+    expect(result.catalog).toBe(18);
+    expect(result.rejected).toEqual([catalogKey('c02'), catalogKey('c15')]);
   });
 
-  it('stops after more than max(3, batch size) rejected entities', async () => {
-    const { deps, createEmbeddings } = refusingSetup({
-      names: names(10),
-      rejected: ['c01', 'c02', 'c03', 'c04', 'c05'],
-      batchSize: 1,
-    });
-    const result = await runIndexing(deps);
+  it.each([
+    // batch size, threshold max(3, min(10, batch size))
+    [1, 3],
+    [5, 5],
+    [10, 10],
+    [50, 10],
+  ])(
+    'stops after more than max(3, min(10, %p)) = %p rejected entities',
+    async (batchSize, threshold) => {
+      const { deps, warn } = refusingSetup({
+        names: names(30),
+        docs: ['c00'],
+        rejected: names(30),
+        batchSize,
+      });
+      const result = await runIndexing(deps);
 
-    expect(result.stopped).toBe('rejections');
-    expect(result.rejected).toEqual(
-      ['c01', 'c02', 'c03', 'c04'].map(catalogKey),
-    );
-    expect(createEmbeddings).toHaveBeenCalledTimes(5);
-  });
+      expect(result.stopped).toBe('rejections');
+      expect(result.rejected).toEqual(names(threshold + 1).map(catalogKey));
+      expect(result.techDocs).toBe(0);
+      expect(
+        warn.mock.calls.filter(([m]) => String(m).includes('stopping')),
+      ).toHaveLength(1);
+    },
+  );
 
   it.each([
     [apiError(500), false],

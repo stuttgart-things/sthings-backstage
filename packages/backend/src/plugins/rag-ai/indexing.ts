@@ -157,14 +157,14 @@ type Changed = { entity: Entity; ref: string; hash: string };
  * are removed.
  *
  * The run ends early at a rate limit (429), and when rejections look
- * systematic: more than max(3, catalogBatchSize) rejected entities, or both
- * halves of a batch rejected. After a rate limit, the next run starts with
- * the TechDocs, so that they are not starved by a large catalog.
+ * systematic: more than max(3, min(10, catalogBatchSize)) rejected entities
+ * (catalog and TechDocs). After a rate limit, the next run starts with the
+ * TechDocs, so that they are not starved by a large catalog.
  */
 export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   const { logger, catalog } = deps;
   const batchSize = deps.catalogBatchSize ?? DEFAULT_CATALOG_BATCH_SIZE;
-  const maxRejections = Math.max(3, batchSize);
+  const maxRejections = Math.max(3, Math.min(10, batchSize));
   const result: IndexingResult = {
     catalog: 0,
     techDocs: 0,
@@ -281,33 +281,17 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   };
 
   /** Finds the rejected entities of a rejected batch by halving it. */
-  const bisect = async (
-    batch: Changed[],
-    error: unknown,
-    topLevel: boolean,
-  ): Promise<void> => {
+  const bisect = async (batch: Changed[], error: unknown): Promise<void> => {
     if (batch.length === 1) {
       reject(`catalog:${batch[0].ref}`, error);
       return;
     }
     const half = Math.ceil(batch.length / 2);
-    const rejectedHalves: [Changed[], unknown][] = [];
     for (const part of [batch.slice(0, half), batch.slice(half)]) {
       const rejected = await attempt(part);
       if (rejected) {
-        rejectedHalves.push([part, rejected.error]);
+        await bisect(part, rejected.error);
       }
-    }
-    if (topLevel && batch.length > 2 && rejectedHalves.length === 2) {
-      throw stop(
-        'rejections',
-        `both halves of a catalog batch (${batch.length} entities) rejected (${describeError(
-          error,
-        )}), the provider seems to reject everything`,
-      );
-    }
-    for (const [part, partError] of rejectedHalves) {
-      await bisect(part, partError, false);
     }
   };
 
@@ -316,7 +300,7 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
       const batch = changed.slice(i, i + batchSize);
       const rejected = await attempt(batch);
       if (rejected) {
-        await bisect(batch, rejected.error, true);
+        await bisect(batch, rejected.error);
       }
     }
   };
