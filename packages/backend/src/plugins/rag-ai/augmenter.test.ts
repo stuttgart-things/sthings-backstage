@@ -12,7 +12,7 @@ const vm: Entity = {
   apiVersion: 'backstage.io/v1alpha1',
   kind: 'Resource',
   metadata: {
-    name: 'sbx-labul-proxmox-vm',
+    name: 'example-proxmox-vm',
     uid: 'u-1',
     etag: 'e-1',
     annotations: {
@@ -42,7 +42,7 @@ describe('embeddingEntity', () => {
         apiVersion: 'backstage.io/v1alpha1',
         kind: 'Resource',
         metadata: {
-          name: 'sbx-labul-proxmox-vm',
+          name: 'example-proxmox-vm',
           annotations: { 'proxmox.stuttgart-things.com/ipv4': '10.0.0.1' },
         },
         spec: { type: 'vm', system: 'labda', owner: 'team-infrastructure' },
@@ -77,7 +77,7 @@ describe('entityHeader', () => {
         metadata: { ...vm.metadata, title: 'Sandbox VM' },
       }),
     ).toBe(
-      'Entity: resource:default/sbx-labul-proxmox-vm (kind Resource, type vm, title Sandbox VM)',
+      'Entity: resource:default/example-proxmox-vm (kind Resource, type vm, title Sandbox VM)',
     );
   });
 
@@ -124,7 +124,7 @@ describe('SthingsAugmentationIndexer', () => {
       {
         splitId: '0',
         source: 'catalog',
-        entityRef: 'resource:default/sbx-labul-proxmox-vm',
+        entityRef: 'resource:default/example-proxmox-vm',
         kind: 'Resource',
       },
       {
@@ -154,17 +154,17 @@ describe('SthingsAugmentationIndexer', () => {
     ).constructCatalogEmbeddingDocuments([big, template], 'catalog');
 
     const vmDocs = docs.filter(
-      d => d.metadata.entityRef === 'resource:default/sbx-labul-proxmox-vm',
+      d => d.metadata.entityRef === 'resource:default/example-proxmox-vm',
     );
     expect(vmDocs.length).toBeGreaterThan(2);
     for (const doc of vmDocs) {
       expect(doc.content.split('\n')[0]).toBe(
-        'Entity: resource:default/sbx-labul-proxmox-vm (kind Resource, type vm, title Sandbox VM)',
+        'Entity: resource:default/example-proxmox-vm (kind Resource, type vm, title Sandbox VM)',
       );
     }
     // Later chunks would not name the VM without the header.
     expect(vmDocs[vmDocs.length - 1].content.split('\n')[1]).not.toContain(
-      'sbx-labul-proxmox-vm',
+      'example-proxmox-vm',
     );
     for (const doc of docs.filter(d => d.metadata.kind === 'Template')) {
       expect(doc.content).toMatch(
