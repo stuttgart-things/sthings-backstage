@@ -33,6 +33,13 @@ export interface Config {
        * find a rejected entity with fewer.
        */
       catalogBatchSize?: number | string;
+      /**
+       * Also embeds a catalog inventory: per kind and spec.type the number
+       * and names of the entities, plus an overview of all counts, so that
+       * "how many / which" questions get the full count. Defaults to true
+       * (RAG_INDEX_INVENTORY); false removes the stored inventory.
+       */
+      inventory?: boolean | string;
     };
   };
   /** machinery-order-service (#291, docs/machinery-order.md). Unset = off. */

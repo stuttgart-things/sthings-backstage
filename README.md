@@ -268,6 +268,7 @@ ragAi:
     enabled: ${RAG_INDEX_ENABLED:-true}
     schedule: ${RAG_INDEX_SCHEDULE:-0 3 * * *}
     catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-50}
+    inventory: ${RAG_INDEX_INVENTORY:-true}
 
 ai:
   supportedSources: ["catalog", "tech-docs"]
@@ -311,15 +312,55 @@ replicas, runs once per schedule.
 | `RAG_INDEX_ENABLED`            | `true`      | `false` turns the scheduled indexing off (RAG-AI itself stays on) |
 | `RAG_INDEX_SCHEDULE`           | `0 3 * * *` | crontab, pod time zone (usually UTC)                              |
 | `RAG_INDEX_CATALOG_BATCH_SIZE` | `50`        | changed catalog entities per call, about one request per batch    |
+| `RAG_INDEX_INVENTORY`          | `true`      | `false` stops embedding the catalog inventory and removes it      |
 
 A run:
 
-1. indexes the catalog entities that changed **in batches** of `catalogBatchSize`
+1. embeds the **catalog inventory** documents that changed (see below),
+2. indexes the catalog entities that changed **in batches** of `catalogBatchSize`
    (grouped by kind and namespace),
-2. builds the TechDocs of each entity with a `backstage.io/techdocs-ref` annotation
+3. builds the TechDocs of each entity with a `backstage.io/techdocs-ref` annotation
    (`/api/techdocs/sync/...`; built docs are not persisted across pod restarts) and
    indexes the changed ones **per entity**,
-3. removes embeddings of entities that are no longer in the catalog.
+4. removes embeddings of entities that are no longer in the catalog, and inventory
+   documents of kinds or types that are gone.
+
+#### Catalog inventory
+
+A question gets only `RAG_CONTEXT_CHUNKS` chunks, so "how many VMs do we have, which
+are they?" would be answered from a handful of entity chunks. The run therefore also
+embeds synthetic inventory documents (`inventory.ts`), built from the catalog:
+
+- an **overview** with the number of entities per kind and `spec.type`, e.g.
+  `Resource: 40 (type cluster: 3, type vm: 37)`,
+- one **list per kind and `spec.type`** (per kind when it has no types) with the entity
+  names (`namespace/name` outside `default`), sorted.
+
+Every chunk starts with a header naming the group and its total, e.g.
+`Catalog inventory, count and complete list of Resource entities of type vm: 37 in total
+(inventory last changed 2026-12-04). Part 1 of 2, items 1-25:`, so a list split across
+chunks still says how many there are. Names are packed up to `ai.embeddings.chunkSize`
+characters per chunk. `Location` entities are left out (catalog plumbing); `User`s
+are only counted in the overview, not listed (many, synced from the identity provider).
+The prompt prefix (`ai.prompts.prefix`) points the model at these documents for
+counting and listing questions.
+
+Kinds and types are grouped case-insensitively. The chunks are stored with
+`source: catalog` (so catalog questions retrieve them) and `metadata.inventory`
+(`overview`, `kind:<Kind>` or `kind:<Kind>/type:<type>`) instead of an `entityRef`: they
+do not show up as "Related Entities", Roadie's delete-by-entity never touches them, and
+the orphan cleanup leaves them alone. A document is re-embedded only when its content
+changes; the hash leaves out the date, which is the date of the last change. The new
+chunks are embedded first and then replace the old ones in one transaction, so a failed
+or rejected request keeps the old document (and retries it on the next run). A typical
+change (one VM added) costs two requests: the overview and the VM list.
+
+The stored inventory is kept when the catalog has nothing to count (empty, or only
+Locations, e.g. right after a catalog reset), and for one run when the count drops
+below half of the last embedded overview (logged as a warning); if the smaller count is
+still there on the next run, it is accepted. The counts are as fresh as the last run
+(`RAG_INDEX_SCHEDULE`), not live; for the current state of a VM use the portal or
+`vm-info`.
 
 Catalog entities are embedded in a reduced form (`augmenter.ts`, subclass of Roadie's
 `DefaultVectorAugmentationIndexer`): without `uid`/`etag`, the computed `relations` and
@@ -345,7 +386,7 @@ re-indexes everything. A night without changes costs no embeddings request; one 
 entity (e.g. an edited template) costs about one. A full run (first run, model
 change, chunk format change, or after `DELETE FROM rag_ai_index_state;`) costs one
 request per catalog batch (more if a batch has over 128 chunks) plus about one per
-TechDocs entity.
+TechDocs entity and one per inventory document (kinds and types in the catalog).
 
 Roadie's `createEmbeddings` deletes the embeddings of the matched entities before it
 creates new ones, so a failed call loses the embeddings of its entities until the next

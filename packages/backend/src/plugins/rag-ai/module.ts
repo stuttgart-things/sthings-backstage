@@ -15,6 +15,7 @@ import { createChatModel, readLlmOptions } from './llm';
 import {
   readIndexFingerprint,
   readIndexingOptions,
+  readInventoryChunkSize,
   runIndexing,
   TechDocsSection,
 } from './indexing';
@@ -25,7 +26,8 @@ import { createIndexState } from './indexState';
  * embeddings of reduced catalog entities (augmenter.ts) and chat model
  * (OpenRouter by default), pgvector storage in the plugin's own database
  * (backend.database.plugin.rag-ai) and Roadie's default retrieval pipeline. Loaded only when ragAi.enabled is true, see index.ts.
- * Re-indexes catalog and TechDocs on ragAi.indexing.schedule (indexing.ts).
+ * Re-indexes catalog, TechDocs and the catalog inventory (inventory.ts) on
+ * ragAi.indexing.schedule (indexing.ts).
  */
 export default createBackendModule({
   pluginId: 'rag-ai',
@@ -144,13 +146,41 @@ export default createBackendModule({
                     await db.raw(
                       `SELECT DISTINCT metadata->>'source' AS source,
                          metadata->>'entityRef' AS "entityRef",
-                         metadata->>'kind' AS kind
+                         metadata->>'kind' AS kind,
+                         metadata->>'inventory' AS inventory
                        FROM embeddings`,
                     )
                   ).rows,
                 state: await createIndexState(db),
                 fingerprint: readIndexFingerprint(config),
                 catalogBatchSize: indexing.catalogBatchSize,
+                inventory: indexing.inventory
+                  ? {
+                      chunkSize: readInventoryChunkSize(config),
+                      embed: texts =>
+                        augmentationIndexer.embeddings.embedDocuments(texts),
+                      // Same rows as Roadie's RoadiePgVectorStore.addVectors.
+                      replace: (id, docs, vectors) =>
+                        db.transaction(async tx => {
+                          await tx.raw(
+                            `DELETE FROM embeddings WHERE metadata::jsonb @> :filter`,
+                            {
+                              filter: JSON.stringify({
+                                source: 'catalog',
+                                inventory: id,
+                              }),
+                            },
+                          );
+                          await tx('embeddings').insert(
+                            docs.map((doc, i) => ({
+                              content: doc.content.replace(/\0/g, ''),
+                              vector: `[${vectors[i].join(',')}]`,
+                              metadata: doc.metadata,
+                            })),
+                          );
+                        }),
+                    }
+                  : undefined,
               });
             },
           });
@@ -163,7 +193,9 @@ export default createBackendModule({
             'ai.embeddings.openai.modelName',
           )}, indexing ${
             indexing.enabled
-              ? `on '${indexing.schedule}', catalog batches of ${indexing.catalogBatchSize}`
+              ? `on '${indexing.schedule}', catalog batches of ${
+                  indexing.catalogBatchSize
+                }, inventory ${indexing.inventory ? 'on' : 'off'}`
               : 'off'
           }`,
         );
