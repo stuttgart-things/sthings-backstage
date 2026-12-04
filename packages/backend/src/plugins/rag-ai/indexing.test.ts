@@ -11,6 +11,7 @@ import {
   readIndexingOptions,
   runIndexing,
   catalogFilter,
+  TechDocsSection,
 } from './indexing';
 import { CHUNK_FORMAT_VERSION } from './augmenter';
 
@@ -73,9 +74,8 @@ describe('readIndexFingerprint', () => {
         },
       },
     });
-    expect(CHUNK_FORMAT_VERSION).toBe(2);
     expect(readIndexFingerprint(config)).toBe(
-      JSON.stringify(['chunks-v2', 'm', 1000, 200]),
+      JSON.stringify([`chunks-v${CHUNK_FORMAT_VERSION}`, 'm', 1000, 200]),
     );
   });
 });
@@ -167,7 +167,9 @@ function setup() {
     getEntities: jest.fn(async () => ({ items: all })),
   } as unknown as CatalogApi;
 
-  const docs = new Map([['flux', [{ location: 'index.html#a', text: 'A' }]]]);
+  const docs = new Map<string, TechDocsSection[]>([
+    ['flux', [{ location: 'index.html#a', text: 'A' }]],
+  ]);
   const state = memoryState();
   const deps: IndexingDeps = {
     logger: {
@@ -337,6 +339,18 @@ describe('runIndexing', () => {
     const second = await runIndexing(current);
     expect(createEmbeddings).not.toHaveBeenCalled();
     expect(second.unchanged).toBe(5);
+  });
+
+  it('re-indexes TechDocs whose section title changed', async () => {
+    const { deps, docs, createEmbeddings } = setup();
+    await runIndexing(deps);
+    createEmbeddings.mockClear();
+
+    docs.set('flux', [{ location: 'index.html#a', text: 'A', title: 'New' }]);
+    await runIndexing(deps);
+    expect(createEmbeddings.mock.calls).toEqual([
+      ['tech-docs', techDocsFilter('flux')],
+    ]);
   });
 
   it('re-indexes entities without embeddings despite a stored hash', async () => {

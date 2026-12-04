@@ -77,8 +77,15 @@ export function readIndexFingerprint(config: Config): string {
   ]);
 }
 
-/** A TechDocs search index section, as Roadie indexes it. */
-export type TechDocsSection = { location: string; text: string };
+/**
+ * A TechDocs search index section, as Roadie indexes it; the title is in
+ * the chunk header (augmenter.ts), so it is hashed too.
+ */
+export type TechDocsSection = {
+  location: string;
+  text: string;
+  title?: string;
+};
 
 /** Hash of the content last indexed per slice (`catalog:<kind>`, `tech-docs:<ref>`). */
 export type IndexState = {

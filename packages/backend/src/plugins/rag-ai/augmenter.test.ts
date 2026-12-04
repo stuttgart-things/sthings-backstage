@@ -6,6 +6,7 @@ import {
   embeddingEntity,
   entityHeader,
   SthingsAugmentationIndexer,
+  techDocsHeader,
 } from './augmenter';
 
 const vm: Entity = {
@@ -89,6 +90,43 @@ describe('entityHeader', () => {
         metadata: { name: 'team-a', namespace: 'ops', title: 'team-a' },
       }),
     ).toBe('Entity: group:ops/team-a (kind Group)');
+  });
+
+  it('ignores a spec.type that is not a string', () => {
+    expect(
+      entityHeader({ ...vm, spec: { ...vm.spec, type: { nested: 'vm' } } }),
+    ).toBe('Entity: resource:default/example-proxmox-vm (kind Resource)');
+  });
+
+  it('puts the title on one line and caps it', () => {
+    const header = (title: string) =>
+      entityHeader({ ...vm, metadata: { ...vm.metadata, title } });
+    expect(header('  Sandbox\n  VM\t one ')).toBe(
+      'Entity: resource:default/example-proxmox-vm (kind Resource, type vm, title Sandbox VM one)',
+    );
+    const long = header('t'.repeat(500));
+    expect(long).toContain(`title ${'t'.repeat(119)}…)`);
+    expect(long).not.toContain('t'.repeat(120));
+  });
+});
+
+describe('techDocsHeader', () => {
+  const ref = 'component:default/svc';
+
+  it('names entity, page and section', () => {
+    expect(
+      techDocsHeader({
+        entityRef: ref,
+        location: 'a/#b',
+        title: 'Setup\nsteps',
+      }),
+    ).toBe('TechDocs of component:default/svc, page a/#b (Setup steps)');
+  });
+
+  it.each([undefined, '', '  '])('leaves out a title of %j', title => {
+    expect(techDocsHeader({ entityRef: ref, location: 'a/#b', title })).toBe(
+      'TechDocs of component:default/svc, page a/#b',
+    );
   });
 });
 

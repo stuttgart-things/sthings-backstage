@@ -37,11 +37,11 @@ export const CHUNK_FORMAT_VERSION = 2;
  */
 export function entityHeader(entity: Entity): string {
   const details = [`kind ${entity.kind}`];
-  const type = entity.spec?.type;
-  if (typeof type === 'string' && type) {
+  const type = headerText(entity.spec?.type);
+  if (type) {
     details.push(`type ${type}`);
   }
-  const title = entity.metadata.title;
+  const title = headerText(entity.metadata.title);
   if (title && title !== entity.metadata.name) {
     details.push(`title ${title}`);
   }
@@ -50,8 +50,24 @@ export function entityHeader(entity: Entity): string {
 
 /** Same for a TechDocs chunk: entity ref, page location and section title. */
 export function techDocsHeader(metadata: EmbeddingDoc['metadata']): string {
-  const title = metadata.title ? ` (${metadata.title})` : '';
-  return `TechDocs of ${metadata.entityRef}, page ${metadata.location}${title}`;
+  const title = headerText(metadata.title);
+  return `TechDocs of ${metadata.entityRef}, page ${headerText(
+    metadata.location,
+  )}${title ? ` (${title})` : ''}`;
+}
+
+/** Longest title or type in a header, in characters. */
+const HEADER_TEXT_MAX = 120;
+
+/** A string value on one line and capped, '' for anything else. */
+function headerText(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text.length > HEADER_TEXT_MAX
+    ? `${text.slice(0, HEADER_TEXT_MAX - 1)}…`
+    : text;
 }
 
 /**

@@ -133,9 +133,10 @@ export default createBackendModule({
                   // Same sections Roadie indexes.
                   return docs
                     .filter(d => d.location?.includes('#') && d.text)
-                    .map(({ location, text }) => ({
+                    .map(({ location, text, title }) => ({
                       location: location!,
                       text: text!,
+                      title,
                     }));
                 },
                 listIndexed: async () =>
