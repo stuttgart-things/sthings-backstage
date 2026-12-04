@@ -1,3 +1,10 @@
+## [1.48.2](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.1...v1.48.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **backend:** RAG-AI indexing in batches, skip rejected entities ([#310](https://github.com/stuttgart-things/sthings-backstage/issues/310)) ([ffdf713](https://github.com/stuttgart-things/sthings-backstage/commit/ffdf713def921dbc6fb7a64110b319751506d901))
+
 ## [1.48.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.0...v1.48.1) (2026-12-04)
 
 
