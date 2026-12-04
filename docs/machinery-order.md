@@ -345,9 +345,11 @@ steps:
 The generic order form: one template for everything in the order service's
 catalog. It lives in
 [backstage-resources](https://github.com/stuttgart-things/backstage-resources)
-(`templates/order-from-catalog/template.yaml`) and is registered in its
-`services/sthings-dev` index, which only the instances with an order
-service load.
+(`templates/order-from-catalog/template.yaml`) and is registered per lab
+index once that lab has ordering configured (an image with the
+`MachineryOrder*` fields and `machineryOrder.*` set); without them the form
+would be broken. Once every lab has it, it moves to the index the labs
+share.
 
 | Step | Field | Value |
 |---|---|---|
