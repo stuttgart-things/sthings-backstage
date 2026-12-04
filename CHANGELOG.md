@@ -1,3 +1,10 @@
+# [1.48.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.47.0...v1.48.0) (2026-12-04)
+
+
+### Features
+
+* **app:** machinery order parameter field ([#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)) ([#305](https://github.com/stuttgart-things/sthings-backstage/issues/305)) ([42c1fea](https://github.com/stuttgart-things/sthings-backstage/commit/42c1fea0fd8e5dcce7121d1ab6a74a3016507956)), closes [#263](https://github.com/stuttgart-things/sthings-backstage/issues/263) [machinery-order-service#64](https://github.com/machinery-order-service/issues/64)
+
 # [1.47.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.46.0...v1.47.0) (2026-12-04)
 
 
