@@ -20,6 +20,7 @@ import { toMachineryOrderError } from './errors';
 import {
   evaluateOrder,
   MachineryOrderParameters,
+  narrowValues,
   machineryOrderParametersValidation,
   narrowToAllowed,
   orderInput,
@@ -132,6 +133,8 @@ function renderField(setup: Setup = {}) {
     formContext: { formData: { template: 'vm' } },
     ...setup.props,
   };
+  // One object across rerenders, as in the app.
+  const authApi = { getAccessToken } as any;
   const onChange = jest.fn((v: unknown) => {
     value = v;
   });
@@ -139,7 +142,7 @@ function renderField(setup: Setup = {}) {
     <TestApiProvider
       apis={[
         [configApiRef, config],
-        [oidcAuthApiRef, { getAccessToken } as any],
+        [oidcAuthApiRef, authApi],
         [machineryOrderApiRef, orderApi],
       ]}
     >
@@ -963,5 +966,184 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
     await waitFor(() =>
       expect(lastValue()).toEqual({ provider_config: 'store-b' }),
     );
+  });
+
+  it('gives a filled-in value back to the default on another cluster', async () => {
+    const { lastValue, update } = renderField({
+      orderApi: bucketApi(),
+      props: onCluster('mc-b'),
+    });
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    update(onCluster('mc-a'));
+    await waitFor(() => expect(lastValue()).toEqual({}));
+  });
+
+  it('gives a filled-in value back across a remount on a later step', async () => {
+    const idSchema = { $id: 'root_params_filled' };
+    const first = renderField({
+      orderApi: bucketApi(),
+      props: { ...onCluster('mc-b'), idSchema },
+    });
+    await waitFor(() =>
+      expect(first.lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    const sent = first.lastValue();
+    first.unmount();
+    const second = renderField({
+      orderApi: bucketApi(),
+      props: { ...onCluster('mc-a'), idSchema, formData: sent },
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    await waitFor(() => expect(second.lastValue()).toEqual({}));
+  });
+
+  it('narrows a picked value again after a remount with another cluster, with a note', async () => {
+    const idSchema = { $id: 'root_params_picked' };
+    const first = renderField({
+      orderApi: bucketApi(),
+      props: { ...onCluster('mc-a'), idSchema },
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    pick(/Provider config/, 'store-b');
+    pick(/Provider config/, 'store-a');
+    const sent = first.lastValue();
+    expect(sent).toEqual({ provider_config: 'store-a' });
+    first.unmount();
+    const second = renderField({
+      orderApi: bucketApi(),
+      props: { ...onCluster('mc-b'), idSchema, formData: sent },
+    });
+    await waitFor(() =>
+      expect(second.lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    expect(
+      screen.getByText(
+        'store-a is not allowed here any more; changed to store-b.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('does not ask for a token again when the cluster changes', async () => {
+    const token = jest.fn(async () => 'token-1');
+    const { update, lastValue } = renderField({
+      token,
+      orderApi: bucketApi(),
+      props: onCluster('mc-a'),
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    await settle();
+    const calls = token.mock.calls.length;
+    update(onCluster('mc-b'));
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    await settle();
+    expect(token.mock.calls.length).toBe(calls);
+    expect(secrets[ORDER_TOKEN_SECRET]).toBe('token-1');
+  });
+
+  it('warns while the cluster the template depends on is not picked', async () => {
+    const { update } = renderField({
+      orderApi: bucketApi(),
+      props: onCluster(undefined),
+    });
+    expect(
+      await screen.findByText(/Some choices depend on the management cluster/),
+    ).toHaveTextContent('"managementCluster"');
+    update(onCluster('mc-a'));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Some choices depend on the management cluster/),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it('does not warn for a template that does not depend on the cluster', async () => {
+    renderField({ props: { formContext: { formData: { template: 'vm' } } } });
+    await loaded();
+    expect(
+      screen.queryByText(/Some choices depend on the management cluster/),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each<[string, TemplateParameter, string | undefined, string, string]>([
+    [
+      'the picked cluster',
+      { name: 'management_cluster', title: 'Cluster', default: 'mc-x' },
+      'mc-b',
+      'mc-b',
+      'The picked management cluster.',
+    ],
+    [
+      'the default without a cluster',
+      { name: 'management_cluster', title: 'Cluster', default: 'mc-x' },
+      undefined,
+      'mc-x',
+      'Set when the order is placed.',
+    ],
+    [
+      'no value for another service parameter',
+      { name: 'order_id', title: 'Order', required: true },
+      'mc-b',
+      '',
+      'Set when the order is placed.',
+    ],
+    [
+      'a fixed service parameter as fixed',
+      {
+        name: 'environment_config',
+        title: 'Environment',
+        default: 'env-a',
+        fixed: true,
+      },
+      'mc-b',
+      'env-a',
+      'Set by your role.',
+    ],
+  ])(
+    'shows %s read-only and sends nothing',
+    async (_, param, cluster, text, note) => {
+      const one = template('one', [param]);
+      const { lastValue } = renderField({
+        orderApi: api({ getTemplate: jest.fn(async () => one) }),
+        props: {
+          formContext: {
+            formData: { template: 'one', managementCluster: cluster },
+          },
+        },
+      });
+      const input = await screen.findByRole('textbox', { name: param.title });
+      expect(input).toBeDisabled();
+      expect(input).toHaveValue(text);
+      expect(screen.getByText(note)).toBeInTheDocument();
+      await waitFor(() => expect(lastValue()).toEqual({}));
+    },
+  );
+
+  it('a required service parameter without default does not block', () => {
+    expect(
+      evaluateOrder([{ name: 'order_id', required: true }], {}).errors,
+    ).toEqual({});
+  });
+
+  it('sends the values the user entered next to dropped service parameters', () => {
+    expect(
+      evaluateOrder(
+        BUCKET.spec.parameters,
+        { name: 'b2', management_cluster: 'x', order_id: 'y' },
+        { managementCluster: 'mc-a' },
+      ).values,
+    ).toEqual({ name: 'b2' });
+  });
+
+  it('narrowValues names what it changed', () => {
+    expect(
+      narrowValues(BUCKET.spec.parameters, {}, { managementCluster: 'mc-b' }),
+    ).toEqual({
+      values: { provider_config: 'store-b' },
+      changed: ['provider_config'],
+    });
   });
 });

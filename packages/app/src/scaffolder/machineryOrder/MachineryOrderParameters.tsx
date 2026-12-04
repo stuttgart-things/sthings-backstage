@@ -139,6 +139,9 @@ export const PARAMETER_MESSAGES = {
   fixed: 'Set by your role.',
   fromLogin: 'Set from your sign-in.',
   fromService: 'Set when the order is placed.',
+  fromCluster: 'The picked management cluster.',
+  clusterMissing: (field: string) =>
+    `Some choices depend on the management cluster, which is not picked yet (form field "${field}"). Pick it first, on this or an earlier step; otherwise the order may be refused.`,
   yourself: 'Yourself',
   notSet: 'Not set',
   random: 'Random',
@@ -205,7 +208,13 @@ export function evaluateOrder(
   const errors = { ...ev.errors };
   for (const f of ev.fields) {
     const p = f.parameter;
-    if (p.identity && errors[p.name] === 'is required') delete errors[p.name];
+    // Filled from the login or by the service: never missing.
+    if (
+      (p.identity || SERVICE_PARAMETERS.includes(p.name)) &&
+      errors[p.name] === 'is required'
+    ) {
+      delete errors[p.name];
+    }
     const v = ev.values[p.name];
     if (
       f.active &&
@@ -249,7 +258,17 @@ export function narrowToAllowed(
   values: Values,
   context: OrderContext = {},
 ): Values {
+  return narrowValues(params, values, context).values;
+}
+
+/** {@link narrowToAllowed}, with the names of the parameters it changed. */
+export function narrowValues(
+  params: TemplateParameter[],
+  values: Values,
+  context: OrderContext = {},
+): { values: Values; changed: string[] } {
   let out = values;
+  const changed = new Set<string>();
   for (let i = 0; i <= params.length; i++) {
     let next: Values | undefined;
     const input = orderInput(params, out, context);
@@ -266,16 +285,32 @@ export function narrowToAllowed(
         if (kept.length !== v.length) {
           next = next ?? { ...out };
           next[f.parameter.name] = kept;
+          changed.add(f.parameter.name);
         }
       } else if (!allowed.includes(String(v))) {
         next = next ?? { ...out };
         next[f.parameter.name] = allowed[0];
+        changed.add(f.parameter.name);
       }
     }
-    if (!next) return out;
+    if (!next) break;
     out = next;
   }
-  return out;
+  return { values: out, changed: [...changed] };
+}
+
+/** Whether p's conditions look at the management cluster. */
+function dependsOnCluster(p: TemplateParameter): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(
+      p.showWhen ?? {},
+      MANAGEMENT_CLUSTER_PARAMETER,
+    ) ||
+    Object.prototype.hasOwnProperty.call(
+      p.enumWhen ?? {},
+      MANAGEMENT_CLUSTER_PARAMETER,
+    )
+  );
 }
 
 /** Whether the form sends a value for p (not set from login or service). */
@@ -305,11 +340,13 @@ function parseNumber(text: string): unknown {
 }
 
 /**
- * The template a field's value was made for, by the field's id. A field on
+ * What a field's value was made for, by the field's id: the template, and
+ * the parameters narrowing filled in (not picked by the user). A field on
  * a later step is mounted again after going back; its value must not be
- * carried over to another template picked meanwhile.
+ * carried over to another template picked meanwhile, and a filled-in
+ * value must give way to the default when the cluster changed.
  */
-const valueOwners = new Map<string, string>();
+const valueOwners = new Map<string, { template: string; filled: string[] }>();
 
 function projectIdOf(configured: unknown): string {
   return typeof configured === 'string' ? configured.trim() : '';
@@ -417,14 +454,52 @@ export const MachineryOrderParameters = ({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   const id = idSchema?.$id ?? 'parameters';
-  // Sets the value and records the template it was made for.
+  // Parameters narrowing filled in, not picked by the user: they give way
+  // to the default before narrowing again (another cluster).
+  const owner = valueOwners.get(id);
+  const [initialFilled] = useState(
+    () =>
+      new Set(
+        formData !== undefined && owner && owner.template === templateName
+          ? owner.filled
+          : [],
+      ),
+  );
+  const filled = useRef(initialFilled);
+  // Values narrowing replaced although the user picked them, by parameter.
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  // Sets the value and records what it was made for.
   const emit = useCallback(
     (v: Values | undefined, template?: string) => {
       if (v === undefined || !template) valueOwners.delete(id);
-      else valueOwners.set(id, template);
+      else valueOwners.set(id, { template, filled: [...filled.current] });
       onChange(v as Values);
     },
     [id, onChange],
+  );
+  /**
+   * Narrows base; records what it filled in, and a note for each value
+   * the user had picked that is replaced.
+   */
+  const narrow = useCallback(
+    (all: TemplateParameter[], base: Values, chosen?: string) => {
+      const { values, changed } = narrowValues(all, base, ctx);
+      const replaced: Record<string, string> = {};
+      for (const name of changed) {
+        if (name === chosen) continue;
+        const was = base[name];
+        if (!filled.current.has(name) && !isEmpty(was)) {
+          replaced[name] =
+            `${asText(was)} is not allowed here any more; changed to ${asText(values[name])}.`;
+        }
+        filled.current.add(name);
+      }
+      if (Object.keys(replaced).length > 0) {
+        setNotes(n => ({ ...n, ...replaced }));
+      }
+      return values;
+    },
+    [ctx],
   );
 
   // The token for the action, set only when it changed: setSecrets
@@ -474,9 +549,7 @@ export const MachineryOrderParameters = ({
   // the read of the new one fails, and when the field comes back on a
   // later step after the template was changed.
   const valueTemplate = useRef(
-    formData !== undefined && valueOwners.has(id)
-      ? valueOwners.get(id)
-      : templateName,
+    formData !== undefined && owner ? owner.template : templateName,
   );
   const loadedFor = useRef<string>();
   useEffect(() => {
@@ -486,6 +559,8 @@ export const MachineryOrderParameters = ({
     setRaw({});
     setDrafts({});
     setTouched({});
+    setNotes({});
+    filled.current = new Set();
     emit(undefined);
   }, [templateName, emit, setRaw]);
 
@@ -500,11 +575,16 @@ export const MachineryOrderParameters = ({
     loadedFor.current = templateName;
     narrowedFor.current = ctx.managementCluster;
     const all = result.data.spec?.parameters ?? [];
-    const next = narrowToAllowed(all, rawRef.current, ctx);
+    // Filled-in values give way to the defaults; narrowing fills in again
+    // what the current cluster does not allow.
+    const base: Values = { ...rawRef.current };
+    for (const name of filled.current) delete base[name];
+    filled.current = new Set();
+    const next = narrow(all, base);
     setRaw(next);
     emit(evaluateOrder(all, next, ctx).values, templateName);
     if (first) freshToken();
-  }, [result, templateName, ctx, emit, setRaw, freshToken]);
+  }, [result, templateName, ctx, narrow, emit, setRaw, freshToken]);
 
   const title = schema.title || 'Parameters';
   const frame = (body: JSX.Element) => (
@@ -534,11 +614,13 @@ export const MachineryOrderParameters = ({
   const submitted = (rawErrors?.length ?? 0) > 0;
 
   const set = (name: string, value: unknown) => {
-    const next = narrowToAllowed(
-      params,
-      { ...rawRef.current, [name]: value },
-      ctx,
-    );
+    filled.current.delete(name);
+    setNotes(n => {
+      if (!(name in n)) return n;
+      const { [name]: _, ...rest } = n;
+      return rest;
+    });
+    const next = narrow(params, { ...rawRef.current, [name]: value }, name);
     setRaw(next);
     setTouched(t => (t[name] ? t : { ...t, [name]: true }));
     emit(evaluateOrder(params, next, ctx).values, templateName);
@@ -563,26 +645,8 @@ export const MachineryOrderParameters = ({
     const error =
       f.error && (touched[name] || submitted) ? capitalize(f.error) : undefined;
     const required = !!p.required && !hasDefault(p) && !p.valueFrom;
-    const help = error ?? p.description;
+    const help = error ?? notes[name] ?? p.description;
 
-    if (!isEditable(p)) {
-      return (
-        <TextField
-          key={name}
-          id={fid}
-          label={label(p)}
-          value=""
-          disabled
-          fullWidth
-          margin="normal"
-          helperText={
-            p.identity === 'user'
-              ? PARAMETER_MESSAGES.fromLogin
-              : PARAMETER_MESSAGES.fromService
-          }
-        />
-      );
-    }
     if (f.display === 'readonly') {
       return (
         <TextField
@@ -596,6 +660,30 @@ export const MachineryOrderParameters = ({
           InputProps={{ readOnly: true }}
           error={!!error}
           helperText={error ?? PARAMETER_MESSAGES.fixed}
+        />
+      );
+    }
+    if (!isEditable(p)) {
+      // Not sent: the login or the service sets it. Only the picked cluster
+      // is known here; the others are shown without their value.
+      const isCluster = p.name === MANAGEMENT_CLUSTER_PARAMETER;
+      let text = '';
+      if (isCluster) text = ctx.managementCluster ?? asText(p.default);
+      let note: string = PARAMETER_MESSAGES.fromService;
+      if (p.identity === 'user') note = PARAMETER_MESSAGES.fromLogin;
+      else if (isCluster && ctx.managementCluster) {
+        note = PARAMETER_MESSAGES.fromCluster;
+      }
+      return (
+        <TextField
+          key={name}
+          id={fid}
+          label={label(p)}
+          value={text}
+          disabled
+          fullWidth
+          margin="normal"
+          helperText={note}
         />
       );
     }
@@ -737,6 +825,13 @@ export const MachineryOrderParameters = ({
       <Typography variant="body2" color="textSecondary">
         {title}
       </Typography>
+      {!ctx.managementCluster && params.some(dependsOnCluster) && (
+        <Typography color="error" variant="body2">
+          {PARAMETER_MESSAGES.clusterMissing(
+            options.clusterField || DEFAULT_CLUSTER_FIELD,
+          )}
+        </Typography>
+      )}
       {shown.map(renderField)}
     </Box>
   );
