@@ -267,7 +267,7 @@ ragAi:
   indexing:
     enabled: ${RAG_INDEX_ENABLED:-true}
     schedule: ${RAG_INDEX_SCHEDULE:-0 3 * * *}
-    catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-20}
+    catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-50}
 
 ai:
   supportedSources: ["catalog", "tech-docs"]
@@ -310,7 +310,7 @@ replicas, runs once per schedule.
 | ------------------------------ | ----------- | ----------------------------------------------------------------- |
 | `RAG_INDEX_ENABLED`            | `true`      | `false` turns the scheduled indexing off (RAG-AI itself stays on) |
 | `RAG_INDEX_SCHEDULE`           | `0 3 * * *` | crontab, pod time zone (usually UTC)                              |
-| `RAG_INDEX_CATALOG_BATCH_SIZE` | `20`        | changed catalog entities per embeddings call                      |
+| `RAG_INDEX_CATALOG_BATCH_SIZE` | `50`        | changed catalog entities per call, about one request per batch    |
 
 A run:
 
@@ -338,24 +338,28 @@ change, or after `DELETE FROM rag_ai_index_state;`) costs one request per catalo
 (more if a batch has over 128 chunks) plus about one per TechDocs entity.
 
 Roadie's `createEmbeddings` deletes the embeddings of the matched entities before it
-creates new ones, so a failed call loses them until the next run; the hashes of its
-entities are removed so that they are re-indexed then. A failed call is handled by the
-provider's answer (after LangChain's own retries):
+creates new ones, so a failed call loses the embeddings of its entities until the next
+run, which retries them (their hashes are removed). This includes a rejected entity: it
+loses its old embeddings and is tried again on every run until the provider accepts it.
+An entity whose docs do not build keeps its old embeddings. A fresh database is filled
+at the first scheduled run.
 
-- `422`/`413`, input rejected (e.g. by a content filter): a catalog batch is split in
-  halves until the rejected entities are found, and only those are skipped; rejected
+The embeddings client retries a failed request with backoff (LangChain, up to 6 times)
+only for `408`, `429` and `5xx`/network errors; other `4xx` and a used-up quota fail at
+once (`errors.ts`). A failed call is then handled by the provider's answer:
+
+- `422`/`413`, or `400` from a content filter, input rejected: a catalog batch is split
+  in halves until the rejected entities are found, and only those are skipped; rejected
   TechDocs skip that entity. The run goes on.
-- `429`, rate limit: the run stops; what is left is indexed on the next run.
+- `429`, rate limit: the run stops; what is left is indexed on the next run, which
+  starts with the TechDocs.
 - anything else: the batch (or TechDocs entity) counts as failed, the run goes on.
 
-Each skipped entity is logged with the error class and status, not the message (it
-may quote the input). The summary line counts rejected and failed entities and lists
-up to 10 rejected refs.
-
-Roadie deletes the embeddings of the matched entities before creating new ones, so a
-failed embeddings request (e.g. a rate limit) loses the changed catalog entities or one
-TechDocs entity until the next run, which retries them. An entity whose docs do not
-build keeps its old embeddings. A fresh database is filled at the first scheduled run.
+Rejections that look systematic (e.g. a wrong model) also stop the run: more than
+`max(3, catalogBatchSize)` rejected entities, or both halves of a catalog batch
+rejected. Failures are logged with error class and HTTP status, not the provider's
+message (it may quote the input). The summary line counts rejected and failed entities
+and lists up to 10 rejected refs.
 
 To index by hand, use the backend API (needs a Backstage user or service token):
 

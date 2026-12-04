@@ -3,7 +3,6 @@ import { CatalogApi } from '@backstage/catalog-client';
 import { ConfigReader } from '@backstage/config';
 import { AugmentationIndexer } from '@roadiehq/rag-ai-node';
 import {
-  classifyError,
   DEFAULT_CATALOG_BATCH_SIZE,
   DEFAULT_INDEX_SCHEDULE,
   IndexingDeps,
@@ -39,13 +38,19 @@ describe('readIndexingOptions', () => {
     ).toEqual({ enabled: false, schedule: '0 4 * * 0', catalogBatchSize: 5 });
   });
 
-  it.each([0, -3, 2.5])('ignores catalogBatchSize %p', catalogBatchSize => {
-    expect(
-      readIndexingOptions(
-        new ConfigReader({ ragAi: { indexing: { catalogBatchSize } } }),
-      ).catalogBatchSize,
-    ).toBe(DEFAULT_CATALOG_BATCH_SIZE);
-  });
+  it.each([0, -3, 2.5, 'abc', ''])(
+    'falls back from catalogBatchSize %p with a warning',
+    catalogBatchSize => {
+      const warn = jest.fn();
+      expect(
+        readIndexingOptions(
+          new ConfigReader({ ragAi: { indexing: { catalogBatchSize } } }),
+          { warn } as unknown as LoggerService,
+        ).catalogBatchSize,
+      ).toBe(DEFAULT_CATALOG_BATCH_SIZE);
+      expect(warn).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe('readIndexFingerprint', () => {
@@ -185,7 +190,7 @@ const techDocsFilter = (name: string) => ({
 });
 
 describe('runIndexing', () => {
-  it('indexes the whole catalog in one call, then TechDocs per entity', async () => {
+  it('indexes the catalog in batches, then TechDocs per entity', async () => {
     const { deps, createEmbeddings } = setup();
     const result = await runIndexing(deps);
 
@@ -371,27 +376,8 @@ describe('catalogFilter', () => {
 });
 
 /** An error as the OpenAI client throws it. */
-const apiError = (status: number) =>
-  Object.assign(new Error(`${status} provider says no`), { status });
-
-describe('classifyError', () => {
-  it.each([
-    [apiError(429), 'rate-limit'],
-    [
-      Object.assign(new Error('x'), { lc_error_code: 'MODEL_RATE_LIMIT' }),
-      'rate-limit',
-    ],
-    [apiError(422), 'rejected'],
-    [apiError(413), 'rejected'],
-    [apiError(401), 'other'],
-    [apiError(500), 'other'],
-    [{ response: { status: 422 } }, 'rejected'],
-    [new Error('connection reset'), 'other'],
-    ['a string', 'other'],
-  ])('%p is %s', (error, expected) => {
-    expect(classifyError(error)).toBe(expected);
-  });
-});
+const apiError = (status: number, code?: string) =>
+  Object.assign(new Error(`${status} provider says no`), { status, code });
 
 describe('runIndexing with a provider that refuses some requests', () => {
   /**
@@ -500,13 +486,13 @@ describe('runIndexing with a provider that refuses some requests', () => {
       expect(result.catalog).toBe(good.length);
       expect(result.rejected.sort()).toEqual(rejected.map(catalogKey).sort());
       expect(result.failed).toEqual([]);
-      expect(result.rateLimited).toBe(false);
+      expect(result.stopped).toBeUndefined();
       // hashes only for what was indexed
       expect([...state.hashes.keys()].sort()).toEqual(good.map(catalogKey));
       for (const name of rejected) {
         expect(warn).toHaveBeenCalledWith(
           expect.stringContaining(
-            `catalog entity component:default/${name} rejected by the embeddings provider (Error 422)`,
+            `catalog:component:default/${name} rejected by the embeddings provider (Error 422)`,
           ),
         );
       }
@@ -592,7 +578,7 @@ describe('runIndexing with a provider that refuses some requests', () => {
     );
     const result = await runIndexing(deps);
 
-    expect(result.rateLimited).toBe(true);
+    expect(result.stopped).toBe('rate-limit');
     // batch 3 and the TechDocs are not tried
     expect(createEmbeddings).toHaveBeenCalledTimes(2);
     expect(catalogCalls()).toHaveLength(2);
@@ -601,14 +587,27 @@ describe('runIndexing with a provider that refuses some requests', () => {
     expect([...state.hashes.keys()]).toEqual([
       catalogKey('c00'),
       catalogKey('c01'),
+      'run:rate-limited',
     ]);
     expect(
       warn.mock.calls.filter(([m]) => String(m).includes('rate limit')),
     ).toHaveLength(1);
 
-    // the next run picks up the rest
+    // the next run picks up the rest, TechDocs first
+    createEmbeddings.mockClear();
     const next = await runIndexing(deps);
     expect(next).toMatchObject({ catalog: 4, techDocs: 1, unchanged: 2 });
+    expect(createEmbeddings.mock.calls.map(([source]) => source)).toEqual([
+      'tech-docs',
+      'catalog',
+      'catalog',
+    ]);
+    expect(state.hashes.has('run:rate-limited')).toBe(false);
+
+    // and the one after that is back to catalog first
+    createEmbeddings.mockClear();
+    await runIndexing(deps);
+    expect(createEmbeddings).not.toHaveBeenCalled();
   });
 
   it('keeps the hashes of TechDocs not tried after a rate limit', async () => {
@@ -633,11 +632,12 @@ describe('runIndexing with a provider that refuses some requests', () => {
       } as unknown as AugmentationIndexer,
     };
     const result = await runIndexing(rateLimited);
-    expect(result.rateLimited).toBe(true);
+    expect(result.stopped).toBe('rate-limit');
     expect([...state.hashes.keys()].sort()).toEqual([
       catalogKey('c00'),
       catalogKey('c01'),
       catalogKey('c02'),
+      'run:rate-limited',
       'tech-docs:component:default/c00',
       'tech-docs:component:default/c02',
     ]);
@@ -657,8 +657,8 @@ describe('runIndexing with a provider that refuses some requests', () => {
       techDocs: 2,
       rejected: ['tech-docs:component:default/c01'],
       failed: [],
-      rateLimited: false,
     });
+    expect(result.stopped).toBeUndefined();
     expect(state.hashes.has('tech-docs:component:default/c01')).toBe(false);
     expect(state.hashes.has('tech-docs:component:default/c02')).toBe(true);
   });
@@ -666,13 +666,68 @@ describe('runIndexing with a provider that refuses some requests', () => {
   it('lists at most 10 rejected refs in the summary', async () => {
     const { deps, info } = refusingSetup({
       names: names(12),
-      rejected: names(12),
-      batchSize: 4,
+      docs: names(12),
+      docsRejected: names(12),
+      batchSize: 20,
     });
     const result = await runIndexing(deps);
     expect(result.rejected).toHaveLength(12);
+    expect(result.stopped).toBeUndefined();
     const summary = info.mock.calls.at(-1)?.[0] as string;
-    expect(summary).toContain('rejected 12 (catalog:component:default/c00, ');
+    expect(summary).toContain('rejected 12 (tech-docs:component:default/c00, ');
     expect(summary).toContain(', +2 more)');
   });
+
+  it('stops when both halves of a batch are rejected', async () => {
+    const { deps, warn, createEmbeddings } = refusingSetup({
+      names: names(30),
+      docs: ['c00'],
+      rejected: names(30),
+      batchSize: 10,
+    });
+    const result = await runIndexing(deps);
+
+    expect(result.stopped).toBe('rejections');
+    // the batch and its two halves; no further batch, no TechDocs
+    expect(createEmbeddings).toHaveBeenCalledTimes(3);
+    expect(result.rejected).toEqual([]);
+    expect(
+      warn.mock.calls.filter(([m]) => String(m).includes('stopping')),
+    ).toHaveLength(1);
+  });
+
+  it('stops after more than max(3, batch size) rejected entities', async () => {
+    const { deps, createEmbeddings } = refusingSetup({
+      names: names(10),
+      rejected: ['c01', 'c02', 'c03', 'c04', 'c05'],
+      batchSize: 1,
+    });
+    const result = await runIndexing(deps);
+
+    expect(result.stopped).toBe('rejections');
+    expect(result.rejected).toEqual(
+      ['c01', 'c02', 'c03', 'c04'].map(catalogKey),
+    );
+    expect(createEmbeddings).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    [apiError(500), false],
+    [new Error('connection reset'), true],
+  ])(
+    'logs the message of a failed call only without HTTP status: %p',
+    async (error, withMessage) => {
+      const { deps, warn, createEmbeddings } = refusingSetup({
+        names: names(2),
+        batchSize: 5,
+      });
+      createEmbeddings.mockRejectedValueOnce(error);
+      const result = await runIndexing(deps);
+
+      expect(result.failed).toEqual(names(2).map(catalogKey));
+      const logged = warn.mock.calls.flat().join();
+      expect(logged).toContain('catalog (2 entities) failed');
+      expect(logged.includes((error as Error).message)).toBe(withMessage);
+    },
+  );
 });

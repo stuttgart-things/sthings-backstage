@@ -27,9 +27,10 @@ export interface Config {
       /** Crontab string in the pod's time zone, defaults to `0 3 * * *` (RAG_INDEX_SCHEDULE). */
       schedule?: string;
       /**
-       * Changed catalog entities per embeddings call, defaults to 20
-       * (RAG_INDEX_CATALOG_BATCH_SIZE). Smaller batches lose less when the
-       * provider rejects a request, larger ones need fewer requests.
+       * Changed catalog entities per embeddings call, defaults to 50
+       * (RAG_INDEX_CATALOG_BATCH_SIZE). A full run costs about one embeddings
+       * request per batch: larger batches need fewer requests, smaller ones
+       * find a rejected entity with fewer.
        */
       catalogBatchSize?: number | string;
     };
