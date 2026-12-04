@@ -1,3 +1,10 @@
+## [1.48.3](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.2...v1.48.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **backend:** RAG-AI identity header on every chunk ([#311](https://github.com/stuttgart-things/sthings-backstage/issues/311)) ([ba4eb31](https://github.com/stuttgart-things/sthings-backstage/commit/ba4eb3119da6eab90a0f14fd012aff9113590a5f))
+
 ## [1.48.2](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.1...v1.48.2) (2026-12-04)
 
 
