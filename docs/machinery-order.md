@@ -353,9 +353,16 @@ share.
 
 | Step | Field | Value |
 |---|---|---|
-| Template | `MachineryOrderTemplatePicker` | `template`: the template name |
+| Template | `MachineryOrderTemplatePicker`, `MachineryOrderClusterPicker` (`templateField: template`) | `template`: the template name; `managementCluster`: the cluster name |
 | Parameters | `MachineryOrderParameters` (`templateField: template`) | `params`: the parameter object; sets the secret `orderToken` |
-| Delivery | `MachineryOrderClusterPicker` (`templateField: template`), reason | `managementCluster`, `reason` (optional, at most 500 characters) |
+| Reason | text | `reason` (optional, at most 500 characters) |
+
+The cluster picker sits next to the template picker, so it stays mounted
+while the template changes and drops a cluster picked for another template.
+
+**The management cluster is required** in this template, although the
+action treats it as optional (unset: the service's default cluster): the
+picker refuses an empty value, and the user should see where the order goes.
 
 The action gets no token input: it reads the secret `orderToken`, which the
 parameter field sets, so the template never names the token. The output
@@ -366,8 +373,10 @@ a URL is not shown) and the order's ID and phase.
 template itself grants nothing: the order service lists only the templates,
 parameters and clusters the user's roles allow, and checks the order again.
 It carries no `order-role` annotation, as that names a single role; a user
-with only unlock roles and no developer group therefore does not see it
-([permissions.md](permissions.md)).
+with only unlock roles (`order-*` groups) and no developer group therefore
+does not see this generic template ([permissions.md](permissions.md)). This
+must be solved in the permission policy before the old order templates are
+removed (#292); it is tracked as a follow-up.
 
 A copy of the template, to be kept in step with backstage-resources:
 
@@ -384,7 +393,8 @@ metadata:
     order service validates the order and opens its pull request.
   annotations:
     # Opens this template to every developer (sthings-backstage permission
-    # policy: without it only platform-team sees a template). What a user may
+    # policy: without it only platform-team, and holders of the order-role
+    # named on a template, see it). What a user may
     # actually order is decided by the order service from the user's roles:
     # the template list, the parameters and the clusters are already reduced
     # per caller. An order-role annotation takes a single role, so it cannot
@@ -410,18 +420,35 @@ spec:
   # which the action reads by itself (it has no token input).
   #
   # Needs sthings-backstage with the MachineryOrder* fields and
-  # machineryOrder.baseUrl / zitadelProjectId configured; without them the
-  # fields say that ordering is not configured.
+  # machineryOrder.baseUrl / zitadelProjectId configured. With an older image
+  # the form is broken; with the fields but without machineryOrder.* they say
+  # that ordering is not configured.
+  #
+  # The management cluster is required here, although the action treats it
+  # as optional (unset: the service's default cluster). The picker refuses an
+  # empty value, and the user should see where the order goes. It sits next
+  # to the template, so the picker stays mounted while the template changes
+  # and drops a cluster picked for another template.
   parameters:
     - title: Template
       required:
         - template
+        - managementCluster
       properties:
         template:
           title: Template
           type: string
           description: What to order. Only templates your roles allow are listed.
           ui:field: MachineryOrderTemplatePicker
+        managementCluster:
+          title: Management cluster
+          type: string
+          description: >-
+            Where the order is delivered. Clusters that are not ready are
+            shown but cannot be picked.
+          ui:field: MachineryOrderClusterPicker
+          ui:options:
+            templateField: template
 
     - title: Parameters
       required:
@@ -435,19 +462,8 @@ spec:
           ui:options:
             templateField: template
 
-    - title: Delivery
-      required:
-        - managementCluster
+    - title: Reason
       properties:
-        managementCluster:
-          title: Management cluster
-          type: string
-          description: >-
-            Where the order is delivered. Clusters that are not ready are
-            shown but cannot be picked.
-          ui:field: MachineryOrderClusterPicker
-          ui:options:
-            templateField: template
         reason:
           title: Reason
           type: string
@@ -479,6 +495,6 @@ spec:
       - title: Order
         content: |
           Order **${{ steps.order.output.orderId }}** is
-          **${{ steps.order.output.phase }}**. Without a pull request yet,
-          the order service opens it shortly; find the order in your orders.
+          **${{ steps.order.output.phase }}**. If no pull request link is
+          shown, the order service opens it shortly; see your orders.
 ```
