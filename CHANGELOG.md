@@ -1,3 +1,10 @@
+## [1.48.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.0...v1.48.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **app:** order parameters see the picked management cluster ([#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)) ([#309](https://github.com/stuttgart-things/sthings-backstage/issues/309)) ([3dff2e6](https://github.com/stuttgart-things/sthings-backstage/commit/3dff2e61ac914b724faf4e084c5abcaa34781393))
+
 # [1.48.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.47.0...v1.48.0) (2026-12-04)
 
 
