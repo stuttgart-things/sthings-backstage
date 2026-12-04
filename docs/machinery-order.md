@@ -17,8 +17,8 @@ Code: `packages/backend/src/plugins/machinery-order/`.
 Status: the backend side, and in the app the client for `/api/orders/*`, the
 token hook and the error messages ([Frontend](#frontend-token-client-errors)),
 the template and cluster pickers ([Fields](#fields-template-and-cluster)) and
-the parameter field ([Parameters](#field-parameters)). The generic template
-"Order from the catalog" follows.
+the parameter field ([Parameters](#field-parameters)), and the generic
+template "Order from catalog" ([Template](#template-order-from-catalog)).
 
 ## Configuration
 
@@ -338,4 +338,163 @@ steps:
       template: ${{ parameters.template }}
       parameters: ${{ parameters.params }}
       managementCluster: ${{ parameters.managementCluster }}
+```
+
+## Template: Order from catalog
+
+The generic order form: one template for everything in the order service's
+catalog. It lives in
+[backstage-resources](https://github.com/stuttgart-things/backstage-resources)
+(`templates/order-from-catalog/template.yaml`) and is registered per lab
+index once that lab has ordering configured (an image with the
+`MachineryOrder*` fields and `machineryOrder.*` set); without them the form
+would be broken. Once every lab has it, it moves to the index the labs
+share.
+
+| Step | Field | Value |
+|---|---|---|
+| Template | `MachineryOrderTemplatePicker`, `MachineryOrderClusterPicker` (`templateField: template`) | `template`: the template name; `managementCluster`: the cluster name |
+| Parameters | `MachineryOrderParameters` (`templateField: template`) | `params`: the parameter object; sets the secret `orderToken` |
+| Reason | text | `reason` (optional, at most 500 characters) |
+
+The cluster picker sits next to the template picker, so it stays mounted
+while the template changes and drops a cluster picked for another template.
+
+**The management cluster is required** in this template, although the
+action treats it as optional (unset: the service's default cluster): the
+picker refuses an empty value, and the user should see where the order goes.
+
+The action gets no token input: it reads the secret `orderToken`, which the
+parameter field sets, so the template never names the token. The output
+shows the order and pull request links once they are known (a link without
+a URL is not shown) and the order's ID and phase.
+
+**Visibility:** `backstage.stuttgart-things.com/audience: developers`. The
+template itself grants nothing: the order service lists only the templates,
+parameters and clusters the user's roles allow, and checks the order again.
+It carries no `order-role` annotation, as that names a single role; a user
+with only unlock roles (`order-*` groups) and no developer group therefore
+does not see this generic template ([permissions.md](permissions.md)). This
+must be solved in the permission policy before the old order templates are
+removed (#292); it is tracked as a follow-up.
+
+A copy of the template, to be kept in step with backstage-resources:
+
+```yaml
+---
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: order-from-catalog
+  title: Order from catalog
+  description: >-
+    Order anything from the machinery order service's catalog in your own
+    name. You see only the templates and options your roles allow; the
+    order service validates the order and opens its pull request.
+  annotations:
+    # Opens this template to every developer (sthings-backstage permission
+    # policy: without it only platform-team, and holders of the order-role
+    # named on a template, see it). What a user may
+    # actually order is decided by the order service from the user's roles:
+    # the template list, the parameters and the clusters are already reduced
+    # per caller. An order-role annotation takes a single role, so it cannot
+    # unlock a generic template for every role.
+    backstage.stuttgart-things.com/audience: developers
+  tags:
+    - machinery
+    - order
+    - self-service
+
+spec:
+  owner: platform-team
+  type: service
+
+  # The generic order form of sthings-backstage#291 (docs/machinery-order.md).
+  # Backstage renders nothing and opens no pull request: the action
+  # machinery-order:create sends the order with the user's own ZITADEL token,
+  # and the order service renders it, opens the pull request and records who
+  # ordered it.
+  #
+  # The token never goes into the form data: the field
+  # MachineryOrderParameters puts it into the scaffolder secret orderToken,
+  # which the action reads by itself (it has no token input).
+  #
+  # Needs sthings-backstage with the MachineryOrder* fields and
+  # machineryOrder.baseUrl / zitadelProjectId configured. With an older image
+  # the form is broken; with the fields but without machineryOrder.* they say
+  # that ordering is not configured.
+  #
+  # The management cluster is required here, although the action treats it
+  # as optional (unset: the service's default cluster). The picker refuses an
+  # empty value, and the user should see where the order goes. It sits next
+  # to the template, so the picker stays mounted while the template changes
+  # and drops a cluster picked for another template.
+  parameters:
+    - title: Template
+      required:
+        - template
+        - managementCluster
+      properties:
+        template:
+          title: Template
+          type: string
+          description: What to order. Only templates your roles allow are listed.
+          ui:field: MachineryOrderTemplatePicker
+        managementCluster:
+          title: Management cluster
+          type: string
+          description: >-
+            Where the order is delivered. Clusters that are not ready are
+            shown but cannot be picked.
+          ui:field: MachineryOrderClusterPicker
+          ui:options:
+            templateField: template
+
+    - title: Parameters
+      required:
+        - params
+      properties:
+        params:
+          title: Parameters
+          type: object
+          description: The template's parameters, as your roles allow them.
+          ui:field: MachineryOrderParameters
+          ui:options:
+            templateField: template
+
+    - title: Reason
+      properties:
+        reason:
+          title: Reason
+          type: string
+          description: Why you place this order (optional, shown on the order).
+          maxLength: 500
+          ui:widget: textarea
+          ui:options:
+            rows: 3
+
+  steps:
+    - id: order
+      name: Order
+      action: machinery-order:create
+      input:
+        template: ${{ parameters.template }}
+        parameters: ${{ parameters.params }}
+        managementCluster: ${{ parameters.managementCluster }}
+        reason: ${{ parameters.reason }}
+
+  output:
+    # Links without a URL are not shown: orderUrl needs machineryOrder.uiUrl,
+    # pullRequestUrl appears once the pull request is open.
+    links:
+      - title: Order
+        url: ${{ steps.order.output.orderUrl }}
+      - title: Pull request
+        url: ${{ steps.order.output.pullRequestUrl }}
+    text:
+      - title: Order
+        content: |
+          Order **${{ steps.order.output.orderId }}** is
+          **${{ steps.order.output.phase }}**. If no pull request link is
+          shown, the order service opens it shortly; see your orders.
 ```
