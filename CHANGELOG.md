@@ -1,3 +1,10 @@
+# [1.47.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.46.0...v1.47.0) (2026-12-04)
+
+
+### Features
+
+* **app:** machinery order template and cluster pickers ([#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)) ([#304](https://github.com/stuttgart-things/sthings-backstage/issues/304)) ([1ffc1a5](https://github.com/stuttgart-things/sthings-backstage/commit/1ffc1a53a15303805ddb8daf14022f8ce9696d0e))
+
 # [1.46.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.45.0...v1.46.0) (2026-12-03)
 
 
