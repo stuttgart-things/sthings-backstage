@@ -1,0 +1,645 @@
+/**
+ * MachineryOrderParameters (#291): the parameters of the chosen template as
+ * a form, built from the user's effective schema
+ * (`GET /api/orders/templates/:name`). The service already applied the
+ * user's role profile; what depends on the values in the form (showWhen,
+ * enumWhen, pattern and profilePattern, required, minLength/maxLength,
+ * fixed) is evaluated by effectiveSchema.ts. The value is the parameter
+ * object for the action `machinery-order:create`: fixed values forced in,
+ * values of parameters that do not apply, empty values and keys that are
+ * not parameters dropped.
+ *
+ * Validation is client-side: errors show on the inputs, and the field's
+ * validator ({@link machineryOrderParametersValidation}) reads the schema
+ * again and refuses the step while a parameter is invalid. The service
+ * checks again when the order is placed; a 400 there ends the task with
+ * its per-parameter message (the form is gone by then); showing those on
+ * the inputs needs a validate endpoint of the order service.
+ *
+ * The field also puts the user's order token into the scaffolder secret
+ * `orderToken`, which the action sends, and asks the auth API again on
+ * every change so a refreshed token replaces it. The token is never in the
+ * form data.
+ *
+ * ui:options:
+ *   templateField: the form field that holds the template name.
+ *                  Default: "template".
+ *
+ * @packageDocumentation
+ */
+import {
+  CustomFieldValidator,
+  FieldExtensionComponentProps,
+  useTemplateSecrets,
+} from '@backstage/plugin-scaffolder-react';
+import {
+  Box,
+  Checkbox,
+  Chip,
+  FormControl,
+  FormControlLabel,
+  FormHelperText,
+  InputLabel,
+  MenuItem,
+  Select,
+  TextField,
+  Typography,
+} from '@material-ui/core';
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { configApiRef, useApi } from '@backstage/core-plugin-api';
+import { oidcAuthApiRef } from '../../apis';
+import { machineryOrderApiRef } from './api';
+import {
+  evaluateSchema,
+  FieldState,
+  isEmpty,
+  SchemaEvaluation,
+  TemplateParameter,
+  Values,
+} from './effectiveSchema';
+import {
+  isMachineryOrderError,
+  MESSAGES,
+  toMachineryOrderError,
+} from './errors';
+import { OrderFieldStatus } from './OrderFieldStatus';
+import { useOrderData } from './useOrderData';
+import {
+  getOrderToken,
+  useOrderToken,
+  ZITADEL_PROJECT_ID_CONFIG,
+} from './useOrderToken';
+
+export interface ParametersOptions {
+  templateField?: string;
+}
+
+export const DEFAULT_TEMPLATE_FIELD = 'template';
+
+/** The scaffolder secret the action reads the token from (action.ts). */
+export const ORDER_TOKEN_SECRET = 'orderToken';
+
+/** The menu value of "Random" for an enum with allowRandom. */
+const RANDOM = '__random__';
+
+export const PARAMETER_MESSAGES = {
+  selectTemplate: 'Select a template first.',
+  notLoaded: 'The parameters are not loaded yet.',
+  none: 'This template has no parameters to fill in.',
+  fixed: 'Set by your role.',
+  fromLogin: 'Set from your sign-in.',
+  yourself: 'Yourself',
+  notSet: 'Not set',
+  random: 'Random',
+  valueFrom: 'Leave empty to have it set when the order is placed.',
+  number: 'must be a number',
+} as const;
+
+const label = (p: TemplateParameter) => p.title || p.name;
+
+const hasDefault = (p: TemplateParameter) =>
+  p.default !== undefined && p.default !== null;
+
+/** Upper-cases the first letter, for a message shown on its own. */
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * The form values as the service judges them: a parameter bound to the
+ * login (`identity: user`) is set by the service, so a value for it is left
+ * out (the service would refuse any other than the login).
+ */
+export function orderInput(
+  params: TemplateParameter[],
+  values: Values,
+): Values {
+  const out: Values = { ...values };
+  for (const p of params) {
+    if (p.identity === 'user') delete out[p.name];
+  }
+  return out;
+}
+
+/** A number parameter's value as a number where it reads as one. */
+function toNumber(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(toNumber);
+  if (typeof v !== 'string' || v.trim() === '') return v;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : v;
+}
+
+/**
+ * {@link evaluateSchema} with the service's identity rules: a parameter
+ * bound to the orderer (`identity: user` or `owner`) is never missing, as
+ * the service fills it from the login. A number parameter takes numbers.
+ *
+ * `values` (what is sent) holds only parameters of the template, never an
+ * empty value (blank, empty list: the service applies the default), and
+ * numbers for number parameters. Fixed values stay forced in.
+ */
+export function evaluateOrder(
+  params: TemplateParameter[],
+  values: Values,
+): SchemaEvaluation {
+  const ev = evaluateSchema(params, orderInput(params, values));
+  const errors = { ...ev.errors };
+  for (const f of ev.fields) {
+    const p = f.parameter;
+    if (p.identity && errors[p.name] === 'is required') delete errors[p.name];
+    const v = ev.values[p.name];
+    if (
+      f.active &&
+      p.type === 'number' &&
+      !errors[p.name] &&
+      typeof v === 'string' &&
+      v.trim() !== '' &&
+      !Number.isFinite(Number(v))
+    ) {
+      errors[p.name] = PARAMETER_MESSAGES.number;
+    }
+  }
+  const byName = new Map(params.map(p => [p.name, p]));
+  const send: Values = {};
+  for (const [name, v] of Object.entries(ev.values)) {
+    const p = byName.get(name);
+    if (!p || (isEmpty(v) && !p.fixed)) continue;
+    send[name] = p.type === 'number' ? toNumber(v) : v;
+  }
+  return {
+    fields: ev.fields.map(f => ({ ...f, error: errors[f.parameter.name] })),
+    values: send,
+    errors,
+    valid: Object.keys(errors).length === 0,
+  };
+}
+
+/**
+ * values with every value an enum no longer allows replaced, as
+ * claim-machinery-api's form and the claims CLI do: a single value by the
+ * first allowed one, a list by its allowed items. The value looked at is
+ * the one given, else the default. Only editable parameters change (not
+ * fixed, hidden or inactive ones). Repeats until stable, as a replaced
+ * value can narrow others. values is not modified.
+ */
+export function narrowToAllowed(
+  params: TemplateParameter[],
+  values: Values,
+): Values {
+  let out = values;
+  for (let i = 0; i <= params.length; i++) {
+    let next: Values | undefined;
+    for (const f of evaluateSchema(params, out).fields) {
+      const allowed = f.allowed;
+      if (f.display !== 'input' || !allowed || allowed.length === 0) continue;
+      const v = f.value;
+      if (v === undefined || v === null || v === '') continue;
+      if (Array.isArray(v)) {
+        const kept = v.filter(x => allowed.includes(String(x)));
+        if (kept.length !== v.length) {
+          next = next ?? { ...out };
+          next[f.parameter.name] = kept;
+        }
+      } else if (!allowed.includes(String(v))) {
+        next = next ?? { ...out };
+        next[f.parameter.name] = allowed[0];
+      }
+    }
+    if (!next) return out;
+    out = next;
+  }
+  return out;
+}
+
+/** The value as an input shows it. */
+function asText(v: unknown): string {
+  if (v === undefined || v === null) return '';
+  if (Array.isArray(v)) return v.map(String).join(', ');
+  return String(v);
+}
+
+/** A comma-separated list as typed into the input of an array parameter. */
+const splitList = (text: string) =>
+  text
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
+/** A number as typed; what cannot be read as one stays text (an error). */
+function parseNumber(text: string): unknown {
+  if (text.trim() === '') return '';
+  const n = Number(text);
+  return Number.isFinite(n) ? n : text;
+}
+
+/**
+ * The template a field's value was made for, by the field's id. A field on
+ * a later step is mounted again after going back; its value must not be
+ * carried over to another template picked meanwhile.
+ */
+const valueOwners = new Map<string, string>();
+
+function projectIdOf(configured: unknown): string {
+  return typeof configured === 'string' ? configured.trim() : '';
+}
+
+/**
+ * Refuses the step while a parameter is invalid. Reads the template's
+ * effective schema again (the validator cannot see the field's state) and
+ * judges the value as the field does; a read that fails refuses the step
+ * with its message, as the order would fail too.
+ */
+export const machineryOrderParametersValidation: CustomFieldValidator<
+  Values,
+  ParametersOptions
+> = async (value, validation, context) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    validation.addError(PARAMETER_MESSAGES.notLoaded);
+    return;
+  }
+  const options = (context.uiSchema?.['ui:options'] ?? {}) as ParametersOptions;
+  const field = options.templateField || DEFAULT_TEMPLATE_FIELD;
+  // The scaffolder passes the values of all steps, so the template field
+  // is here also when it is on an earlier step.
+  const picked = context.formData?.[field];
+  const templateName =
+    typeof picked === 'string' && picked.trim() ? picked : undefined;
+  if (!templateName) {
+    validation.addError(PARAMETER_MESSAGES.selectTemplate);
+    return;
+  }
+  const api = context.apiHolder.get(machineryOrderApiRef);
+  const authApi = context.apiHolder.get(oidcAuthApiRef);
+  const projectId = projectIdOf(
+    context.apiHolder.get(configApiRef)?.getOptional(ZITADEL_PROJECT_ID_CONFIG),
+  );
+  if (!api || !authApi || !projectId) {
+    validation.addError(MESSAGES.notConfigured);
+    return;
+  }
+  try {
+    const token = await getOrderToken(authApi, projectId);
+    if (!token) throw toMachineryOrderError(401, undefined);
+    const template = await api.getTemplate(templateName, token);
+    const params = template.spec?.parameters ?? [];
+    const { errors } = evaluateOrder(params, value);
+    for (const p of params) {
+      if (errors[p.name]) validation.addError(`${label(p)}: ${errors[p.name]}`);
+    }
+  } catch (e) {
+    validation.addError(
+      isMachineryOrderError(e) ? e.message : MESSAGES.unexpectedAnswer,
+    );
+  }
+};
+
+export const MachineryOrderParameters = ({
+  onChange,
+  formData,
+  formContext,
+  idSchema,
+  schema,
+  uiSchema,
+  rawErrors,
+}: FieldExtensionComponentProps<Values, ParametersOptions>) => {
+  const api = useApi(machineryOrderApiRef);
+  const order = useOrderToken();
+  const { setSecrets } = useTemplateSecrets();
+  const options = (uiSchema?.['ui:options'] ?? {}) as ParametersOptions;
+  const templateField = options.templateField || DEFAULT_TEMPLATE_FIELD;
+  const picked = formContext?.formData?.[templateField];
+  const templateName =
+    typeof picked === 'string' && picked.trim() ? picked : undefined;
+
+  const { result, retry } = useOrderData(order, templateName, token =>
+    api.getTemplate(templateName as string, token),
+  );
+  const params: TemplateParameter[] =
+    result.state === 'ready' ? (result.data.spec?.parameters ?? []) : [];
+
+  // The values as entered, also those of parameters that do not apply at
+  // the moment (formData has only what is sent); kept in a ref as well,
+  // so the effects below see the latest without running again.
+  const [raw, setRawState] = useState<Values>(() =>
+    formData && typeof formData === 'object' ? formData : {},
+  );
+  const rawRef = useRef(raw);
+  const setRaw = useCallback((v: Values) => {
+    rawRef.current = v;
+    setRawState(v);
+  }, []);
+  // Text as typed into list and number inputs, by parameter.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+
+  const id = idSchema?.$id ?? 'parameters';
+  // Sets the value and records the template it was made for.
+  const emit = useCallback(
+    (v: Values | undefined, template?: string) => {
+      if (v === undefined || !template) valueOwners.delete(id);
+      else valueOwners.set(id, template);
+      onChange(v as Values);
+    },
+    [id, onChange],
+  );
+
+  // The token for the action, set only when it changed: setSecrets
+  // re-renders the form.
+  const authApi = useApi(oidcAuthApiRef);
+  const projectId = projectIdOf(
+    useApi(configApiRef).getOptional(ZITADEL_PROJECT_ID_CONFIG),
+  );
+  const secretToken = useRef<string>();
+  const putToken = useCallback(
+    (t: string) => {
+      if (secretToken.current === t) return;
+      secretToken.current = t;
+      setSecrets({ [ORDER_TOKEN_SECRET]: t });
+    },
+    [setSecrets],
+  );
+  const { status: tokenStatus, token: orderToken } = order;
+  useEffect(() => {
+    if (tokenStatus === 'signedIn' && orderToken) putToken(orderToken);
+    else if (tokenStatus !== 'loading') putToken('');
+  }, [tokenStatus, orderToken, putToken]);
+  // The auth API refreshes its token silently; a form left open would
+  // otherwise send an expired one. Asked again (no popup, cached by the
+  // auth API) when the template loads and on every change.
+  const freshToken = useCallback(() => {
+    if (!projectId) return;
+    getOrderToken(authApi, projectId).then(
+      t => {
+        if (t) putToken(t);
+      },
+      () => {},
+    );
+  }, [authApi, projectId, putToken]);
+
+  // A step refused with "sign-in expired" by the validator (which reads on
+  // its own): ask the session again, so the field offers sign-in.
+  const expired = (rawErrors ?? []).includes(MESSAGES.signInExpired);
+  const refreshRef = useRef(order.refresh);
+  refreshRef.current = order.refresh;
+  useEffect(() => {
+    if (expired) refreshRef.current();
+  }, [expired]);
+
+  // Values belong to the template they were entered (or loaded with the
+  // form) for: on another template they are dropped at once, also when
+  // the read of the new one fails, and when the field comes back on a
+  // later step after the template was changed.
+  const valueTemplate = useRef(
+    formData !== undefined && valueOwners.has(id)
+      ? valueOwners.get(id)
+      : templateName,
+  );
+  const loadedFor = useRef<string>();
+  useEffect(() => {
+    if (valueTemplate.current === templateName) return;
+    valueTemplate.current = templateName;
+    loadedFor.current = undefined;
+    setRaw({});
+    setDrafts({});
+    setTouched({});
+    emit(undefined);
+  }, [templateName, emit, setRaw]);
+
+  // Once per template: narrow the values to what the schema allows and
+  // put the parameters to send into the form.
+  useEffect(() => {
+    if (result.state !== 'ready' || !templateName) return;
+    if (loadedFor.current === templateName) return;
+    loadedFor.current = templateName;
+    const all = result.data.spec?.parameters ?? [];
+    const start = narrowToAllowed(all, rawRef.current);
+    setRaw(start);
+    emit(evaluateOrder(all, start).values, templateName);
+    freshToken();
+  }, [result, templateName, emit, setRaw, freshToken]);
+
+  const title = schema.title || 'Parameters';
+  const frame = (body: JSX.Element) => (
+    <FormControl fullWidth margin="normal">
+      <Typography variant="body2" color="textSecondary" gutterBottom>
+        {title}
+      </Typography>
+      {body}
+    </FormControl>
+  );
+
+  if (order.status === 'signedIn' && !templateName) {
+    return frame(<Typography>{PARAMETER_MESSAGES.selectTemplate}</Typography>);
+  }
+  if (order.status !== 'signedIn' || result.state !== 'ready') {
+    return frame(
+      <OrderFieldStatus
+        order={order}
+        result={result}
+        retry={retry}
+        loadingText="Loading parameters..."
+      />,
+    );
+  }
+
+  const evaluation = evaluateOrder(params, raw);
+  const submitted = (rawErrors?.length ?? 0) > 0;
+
+  const set = (name: string, value: unknown) => {
+    const next = narrowToAllowed(params, { ...rawRef.current, [name]: value });
+    setRaw(next);
+    setTouched(t => (t[name] ? t : { ...t, [name]: true }));
+    emit(evaluateOrder(params, next).values, templateName);
+    freshToken();
+  };
+  const setDraft = (name: string, text: string, value: unknown) => {
+    setDrafts(d => ({ ...d, [name]: text }));
+    set(name, value);
+  };
+
+  const shown = evaluation.fields.filter(f => f.display !== 'none');
+  if (shown.length === 0) {
+    return frame(<Typography>{PARAMETER_MESSAGES.none}</Typography>);
+  }
+
+  const renderField = (f: FieldState) => {
+    const p = f.parameter;
+    const name = p.name;
+    const fid = `${id}_${name}`;
+    const given = Object.prototype.hasOwnProperty.call(raw, name);
+    const value = given ? raw[name] : f.value;
+    const error =
+      f.error && (touched[name] || submitted) ? capitalize(f.error) : undefined;
+    const required = !!p.required && !hasDefault(p) && !p.valueFrom;
+    const help = error ?? p.description;
+
+    if (p.identity === 'user') {
+      return (
+        <TextField
+          key={name}
+          id={fid}
+          label={label(p)}
+          value=""
+          disabled
+          fullWidth
+          margin="normal"
+          helperText={PARAMETER_MESSAGES.fromLogin}
+        />
+      );
+    }
+    if (f.display === 'readonly') {
+      return (
+        <TextField
+          key={name}
+          id={fid}
+          label={label(p)}
+          value={asText(p.default)}
+          disabled
+          fullWidth
+          margin="normal"
+          InputProps={{ readOnly: true }}
+          error={!!error}
+          helperText={error ?? PARAMETER_MESSAGES.fixed}
+        />
+      );
+    }
+    if (p.type === 'boolean') {
+      return (
+        <FormControl key={name} fullWidth margin="normal" error={!!error}>
+          <FormControlLabel
+            control={
+              <Checkbox
+                id={fid}
+                color="primary"
+                checked={value === true || value === 'true'}
+                onChange={e => set(name, e.target.checked)}
+              />
+            }
+            label={label(p)}
+          />
+          {help && <FormHelperText>{help}</FormHelperText>}
+        </FormControl>
+      );
+    }
+
+    const selectOf = (
+      choices: { value: string; text: string }[],
+      multiple: boolean,
+    ) => {
+      const known = (v: string) => choices.some(c => c.value === v);
+      // A value the choices lack (before it is narrowed) shows as unset.
+      const current = multiple
+        ? (Array.isArray(value) ? value : [value]).map(asText).filter(known)
+        : ([asText(value)].filter(known)[0] ?? '');
+      return (
+        <FormControl
+          key={name}
+          fullWidth
+          margin="normal"
+          required={required}
+          error={!!error}
+        >
+          <InputLabel id={`${fid}-label`}>{label(p)}</InputLabel>
+          <Select
+            labelId={`${fid}-label`}
+            id={fid}
+            multiple={multiple}
+            value={current}
+            renderValue={
+              multiple
+                ? sel => (
+                    <Box display="flex" flexWrap="wrap" style={{ gap: 4 }}>
+                      {(sel as string[]).map(v => (
+                        <Chip key={v} label={v} size="small" />
+                      ))}
+                    </Box>
+                  )
+                : sel => choices.find(c => c.value === sel)?.text ?? String(sel)
+            }
+            onChange={(e: ChangeEvent<{ value: unknown }>) => {
+              const v = e.target.value;
+              if (v === RANDOM && f.allowed?.length) {
+                const a = f.allowed;
+                set(name, a[Math.floor(Math.random() * a.length)]);
+              } else {
+                set(name, v);
+              }
+            }}
+          >
+            {choices.map(c => (
+              <MenuItem key={c.value} value={c.value}>
+                {c.text}
+              </MenuItem>
+            ))}
+          </Select>
+          {help && <FormHelperText>{help}</FormHelperText>}
+        </FormControl>
+      );
+    };
+
+    if (p.identity === 'owner' && !p.anyOwner && p.allowedOwners?.length) {
+      return selectOf(
+        [
+          { value: '', text: PARAMETER_MESSAGES.yourself },
+          ...p.allowedOwners.map(o => ({ value: o, text: o })),
+        ],
+        false,
+      );
+    }
+    if (f.allowed) {
+      const multiple = !!p.multiselect || p.type === 'array';
+      const choices = f.allowed.map(a => ({ value: a, text: a }));
+      if (!multiple && p.allowRandom && f.allowed.length > 0) {
+        choices.push({ value: RANDOM, text: PARAMETER_MESSAGES.random });
+      }
+      if (!multiple && !required) {
+        choices.unshift({ value: '', text: PARAMETER_MESSAGES.notSet });
+      }
+      return selectOf(choices, multiple);
+    }
+
+    const textInput = (
+      text: string,
+      onText: (t: string) => void,
+      type = 'text',
+    ) => (
+      <TextField
+        key={name}
+        id={fid}
+        label={label(p)}
+        type={type}
+        value={text}
+        required={required}
+        error={!!error}
+        helperText={
+          help ?? (p.valueFrom ? PARAMETER_MESSAGES.valueFrom : undefined)
+        }
+        onChange={e => onText(e.target.value)}
+        onBlur={() => setTouched(t => ({ ...t, [name]: true }))}
+        fullWidth
+        margin="normal"
+        variant="outlined"
+      />
+    );
+    if (p.type === 'array') {
+      return textInput(drafts[name] ?? asText(value), t =>
+        setDraft(name, t, splitList(t)),
+      );
+    }
+    if (p.type === 'number') {
+      return textInput(
+        drafts[name] ?? asText(value),
+        t => setDraft(name, t, parseNumber(t)),
+        'number',
+      );
+    }
+    return textInput(asText(value), t => set(name, t));
+  };
+
+  return (
+    <Box mt={2} mb={1}>
+      <Typography variant="body2" color="textSecondary">
+        {title}
+      </Typography>
+      {shown.map(renderField)}
+    </Box>
+  );
+};

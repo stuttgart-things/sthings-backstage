@@ -16,9 +16,9 @@ Code: `packages/backend/src/plugins/machinery-order/`.
 
 Status: the backend side, and in the app the client for `/api/orders/*`, the
 token hook and the error messages ([Frontend](#frontend-token-client-errors)),
-and the template and cluster pickers ([Fields](#fields-template-and-cluster)).
-The parameter field that builds the form from the service's schema and the
-generic template "Order from the catalog" follow.
+the template and cluster pickers ([Fields](#fields-template-and-cluster)) and
+the parameter field ([Parameters](#field-parameters)). The generic template
+"Order from the catalog" follows.
 
 ## Configuration
 
@@ -69,10 +69,9 @@ output:
 | `pullRequestUrl` | The PR, once open within `waitSeconds` |
 
 The token comes from the scaffolder secret **`orderToken`**. Secrets are not
-stored with the task and never logged. A field of the template has to set it
-(`useTemplateSecrets().setSecrets({ orderToken })`, the pattern of
-`RepoUrlPicker` with `requestUserCredentials`); without it the action fails
-before calling anything.
+stored with the task and never logged. The field `MachineryOrderParameters`
+sets it ([Parameters](#field-parameters)); without it the action fails before
+calling anything.
 
 Failures end the task with the service's own message:
 
@@ -252,4 +251,91 @@ parameters:
         ui:field: MachineryOrderClusterPicker
         ui:options:
           templateField: template
+```
+
+## Field: parameters
+
+**`MachineryOrderParameters`** builds the form for the chosen template from
+the user's effective schema (`GET /api/orders/templates/:name`). The service
+already applied the user's role profile (narrowed enums, fixed values,
+`profilePattern`, stricter lengths); the field evaluates what depends on the
+values in the form (`effectiveSchema.ts`):
+
+| Schema | In the form |
+|---|---|
+| `showWhen` | The input is shown only while the condition matches; its value is not sent otherwise (it comes back while the field stays on screen) |
+| `enumWhen` | The choices are narrowed by the controlling value; a value no longer allowed is replaced by the first allowed one (a list keeps its allowed items) |
+| `enum` | A select; `multiselect` or `type: array` a multiple select; `allowRandom` adds "Random", which picks an allowed value at once |
+| `fixed` | Read-only with its value ("Set by your role"); the fixed value is sent, whatever the form held |
+| `hidden` | Not shown; its default applies |
+| `identity: user` | Read-only ("Set from your sign-in"); no value is sent, the service sets it from the login |
+| `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner` |
+| `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list; a number parameter is sent as a number, also from an enum |
+| `required`, `minLength`/`maxLength`, `pattern`, `profilePattern` | Checked on the input; shown once the input was changed or the step was refused |
+
+Value: the parameter object for the action (`parameters`): the values given
+for parameters of the template, fixed values forced in, values of inactive
+parameters dropped. An empty value (an input left empty or cleared, an empty
+list, "Not set") is not sent, so the service applies the default. Keys that
+are not parameters of the template are dropped.
+
+**Validation is client-side** (an order service validate endpoint is tracked
+in machinery-order-service#64). The field's validator reads the template's
+schema again and refuses the step with one message per invalid parameter
+(`Name: does not match ^[a-z]+$`); a failing read (sign-in expired, identity
+service unavailable, not configured) refuses it with that message. The
+service checks again when the order is placed: a 400 then ends the task with
+its per-parameter message (see the action above), as the form is gone by
+then. Showing the service's 400 field errors on the inputs (the remaining part
+of #263) needs that validate endpoint and stays open.
+
+The field shows the same states as the pickers (not configured, sign-in,
+loading, errors with retry), "Select a template first." without a template,
+and drops its value when the template changes, also when the template was
+changed on an earlier step and the field comes back. A step refused with
+"sign-in expired" makes it check the session again and offer sign-in. It sets
+the scaffolder secret `orderToken` to the user's token while signed in (empty
+otherwise) and asks the auth API again when the template loads and on every
+change, so a form left open sends a refreshed token; the token is never in
+the form data.
+
+| `ui:options` | Default | |
+|---|---|---|
+| `templateField` | `template` | The form field with the template name, as for the cluster picker |
+
+Mark the field `required`: its value is set only once the template's
+parameters are loaded, so a step whose parameters never loaded is refused,
+too.
+
+```yaml
+parameters:
+  - title: What
+    required: [template, managementCluster]
+    properties:
+      template:
+        title: Template
+        type: string
+        ui:field: MachineryOrderTemplatePicker
+      managementCluster:
+        title: Management cluster
+        type: string
+        ui:field: MachineryOrderClusterPicker
+  - title: Parameters
+    required: [params]
+    properties:
+      params:
+        title: Parameters
+        type: object
+        ui:field: MachineryOrderParameters
+        ui:options:
+          templateField: template
+
+steps:
+  - id: order
+    name: Order
+    action: machinery-order:create
+    input:
+      template: ${{ parameters.template }}
+      parameters: ${{ parameters.params }}
+      managementCluster: ${{ parameters.managementCluster }}
 ```

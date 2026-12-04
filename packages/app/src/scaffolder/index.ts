@@ -47,7 +47,8 @@ export const OrderOwnerPickerFieldExtension = scaffolderPlugin.provide(
   }),
 );
 
-// Ordering through the order service (#291): template and cluster pickers
+// Ordering through the order service (#291): template and cluster pickers,
+// parameters
 import {
   MachineryOrderTemplatePicker,
   machineryOrderTemplateValidation,
@@ -56,6 +57,10 @@ import {
   MachineryOrderClusterPicker,
   machineryOrderClusterValidation,
 } from './machineryOrder/MachineryOrderClusterPicker';
+import {
+  MachineryOrderParameters,
+  machineryOrderParametersValidation,
+} from './machineryOrder/MachineryOrderParameters';
 
 export const MachineryOrderTemplatePickerFieldExtension =
   scaffolderPlugin.provide(
@@ -74,6 +79,14 @@ export const MachineryOrderClusterPickerFieldExtension =
       validation: machineryOrderClusterValidation,
     }),
   );
+
+export const MachineryOrderParametersFieldExtension = scaffolderPlugin.provide(
+  createScaffolderFieldExtension({
+    name: 'MachineryOrderParameters',
+    component: MachineryOrderParameters,
+    validation: machineryOrderParametersValidation,
+  }),
+);
 
 // Custom template card (clickable body + prominent CTA)
 export { TemplateCard } from './TemplateCard';
