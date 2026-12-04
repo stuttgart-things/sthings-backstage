@@ -12,6 +12,7 @@ import {
   DefaultVectorAugmentationIndexer,
 } from '@roadiehq/rag-ai-backend-retrieval-augmenter';
 import { EmbeddingsSource, RoadieVectorStore } from '@roadiehq/rag-ai-node';
+import { embeddingsFailedAttempt } from './errors';
 
 /** Flips with the VM's power state (catalog-backend-module-sthings-vms). */
 const VM_STATUS_ANNOTATION = 'vm.stuttgart-things.com/status';
@@ -85,6 +86,8 @@ export class SthingsAugmentationIndexer extends DefaultVectorAugmentationIndexer
         batchSize: openAi.batchSize,
         modelName: openAi.modelName || 'text-embedding-3-small',
         dimensions: openAi.embeddingsDimensions,
+        // No retries for inputs the provider rejects (errors.ts).
+        onFailedAttempt: error => embeddingsFailedAttempt(error),
       }),
     });
   }

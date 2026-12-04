@@ -84,7 +84,7 @@ export default createBackendModule({
         );
         model.setBaseLLM(createChatModel(llmOptions));
 
-        const indexing = readIndexingOptions(config);
+        const indexing = readIndexingOptions(config, logger);
         if (indexing.enabled) {
           const pluginToken = async (targetPluginId: string) =>
             (
@@ -149,6 +149,7 @@ export default createBackendModule({
                   ).rows,
                 state: await createIndexState(db),
                 fingerprint: readIndexFingerprint(config),
+                catalogBatchSize: indexing.catalogBatchSize,
               });
             },
           });
@@ -160,7 +161,9 @@ export default createBackendModule({
           }, embeddings ${config.getOptionalString(
             'ai.embeddings.openai.modelName',
           )}, indexing ${
-            indexing.enabled ? `on '${indexing.schedule}'` : 'off'
+            indexing.enabled
+              ? `on '${indexing.schedule}', catalog batches of ${indexing.catalogBatchSize}`
+              : 'off'
           }`,
         );
       },
