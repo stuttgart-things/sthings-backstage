@@ -8,7 +8,7 @@ import {
   EmbeddingsSource,
   EntityFilterShape,
 } from '@roadiehq/rag-ai-node';
-import { embeddingEntity } from './augmenter';
+import { CHUNK_FORMAT_VERSION, embeddingEntity } from './augmenter';
 import { classifyError, describeError, errorText } from './errors';
 
 export const DEFAULT_INDEX_SCHEDULE = '0 3 * * *';
@@ -63,20 +63,29 @@ export function readIndexingOptions(
 }
 
 /**
- * The embeddings settings a slice's hash depends on: changing the model or
- * the chunking re-indexes everything on the next run.
+ * The embeddings settings a slice's hash depends on: changing the model,
+ * the chunking or the chunk format (CHUNK_FORMAT_VERSION) re-indexes
+ * everything on the next run.
  */
 export function readIndexFingerprint(config: Config): string {
   const embeddings = config.getOptionalConfig('ai.embeddings');
   return JSON.stringify([
+    `chunks-v${CHUNK_FORMAT_VERSION}`,
     embeddings?.getOptionalString('openai.modelName'),
     embeddings?.getOptionalNumber('chunkSize'),
     embeddings?.getOptionalNumber('chunkOverlap'),
   ]);
 }
 
-/** A TechDocs search index section, as Roadie indexes it. */
-export type TechDocsSection = { location: string; text: string };
+/**
+ * A TechDocs search index section, as Roadie indexes it; the title is in
+ * the chunk header (augmenter.ts), so it is hashed too.
+ */
+export type TechDocsSection = {
+  location: string;
+  text: string;
+  title?: string;
+};
 
 /** Hash of the content last indexed per slice (`catalog:<kind>`, `tech-docs:<ref>`). */
 export type IndexState = {

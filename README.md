@@ -328,14 +328,24 @@ Templates, `spec.steps`. That leaves out what costs chunks without helping to an
 questions, and a new VM no longer re-indexes its System and owner Group (membership
 stays in each entity's `spec`).
 
+The LLM sees only the text of the retrieved chunks, and a split entity names itself only
+in its first chunk, so every chunk starts with an identity line, e.g.
+`Entity: resource:default/<name> (kind Resource, type vm, title <title>)`, and every
+TechDocs chunk with `TechDocs of <entity ref>, page <location> (<section title>)`
+(titles on one line, capped at 120 characters). The header is added after splitting, so a
+chunk can exceed `chunkSize` by the header length. The chunk format has a version
+(`CHUNK_FORMAT_VERSION`) in the hash, so changing it re-indexes everything once; so does
+a rollback to an image with an older format.
+
 Each catalog entity and each TechDocs entity is only re-indexed when its content (for
 the catalog: the reduced form) changed since the last successful run, or when it has no
 embeddings. The content hashes live in the table `rag_ai_index_state` next to
 `embeddings`; the hash includes the embeddings model and chunking, so changing them
 re-indexes everything. A night without changes costs no embeddings request; one changed
 entity (e.g. an edited template) costs about one. A full run (first run, model
-change, or after `DELETE FROM rag_ai_index_state;`) costs one request per catalog batch
-(more if a batch has over 128 chunks) plus about one per TechDocs entity.
+change, chunk format change, or after `DELETE FROM rag_ai_index_state;`) costs one
+request per catalog batch (more if a batch has over 128 chunks) plus about one per
+TechDocs entity.
 
 Roadie's `createEmbeddings` deletes the embeddings of the matched entities before it
 creates new ones, so a failed call loses the embeddings of its entities until the next

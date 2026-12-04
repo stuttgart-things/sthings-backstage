@@ -4,18 +4,71 @@ import {
   LoggerService,
 } from '@backstage/backend-plugin-api';
 import { CatalogApi } from '@backstage/catalog-client';
-import { Entity } from '@backstage/catalog-model';
+import { Entity, stringifyEntityRef } from '@backstage/catalog-model';
 import { Config } from '@backstage/config';
 import { OpenAIEmbeddings } from '@langchain/openai';
 import {
   AugmentationOptions,
   DefaultVectorAugmentationIndexer,
+  TechDocsDocument,
 } from '@roadiehq/rag-ai-backend-retrieval-augmenter';
-import { EmbeddingsSource, RoadieVectorStore } from '@roadiehq/rag-ai-node';
+import {
+  EmbeddingDoc,
+  EmbeddingsSource,
+  RoadieVectorStore,
+} from '@roadiehq/rag-ai-node';
 import { embeddingsFailedAttempt } from './errors';
 
 /** Flips with the VM's power state (catalog-backend-module-sthings-vms). */
 const VM_STATUS_ANNOTATION = 'vm.stuttgart-things.com/status';
+
+/**
+ * Version of the chunk text built here; part of the index fingerprint
+ * (indexing.ts), so changing the format re-embeds everything once.
+ * 2: identity header on every chunk.
+ */
+export const CHUNK_FORMAT_VERSION = 2;
+
+/**
+ * The LLM only sees the text of the retrieved chunks, not their metadata,
+ * and only the first chunk of a split entity contains its name. So every
+ * chunk starts with this line, e.g.
+ * `Entity: resource:default/vm1 (kind Resource, type vm, title VM 1)`.
+ */
+export function entityHeader(entity: Entity): string {
+  const details = [`kind ${entity.kind}`];
+  const type = headerText(entity.spec?.type);
+  if (type) {
+    details.push(`type ${type}`);
+  }
+  const title = headerText(entity.metadata.title);
+  if (title && title !== entity.metadata.name) {
+    details.push(`title ${title}`);
+  }
+  return `Entity: ${stringifyEntityRef(entity)} (${details.join(', ')})`;
+}
+
+/** Same for a TechDocs chunk: entity ref, page location and section title. */
+export function techDocsHeader(metadata: EmbeddingDoc['metadata']): string {
+  const title = headerText(metadata.title);
+  return `TechDocs of ${metadata.entityRef}, page ${headerText(
+    metadata.location,
+  )}${title ? ` (${title})` : ''}`;
+}
+
+/** Longest title or type in a header, in characters. */
+const HEADER_TEXT_MAX = 120;
+
+/** A string value on one line and capped, '' for anything else. */
+function headerText(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text.length > HEADER_TEXT_MAX
+    ? `${text.slice(0, HEADER_TEXT_MAX - 1)}…`
+    : text;
+}
 
 /**
  * The part of a catalog entity that is embedded and hashed.
@@ -92,13 +145,34 @@ export class SthingsAugmentationIndexer extends DefaultVectorAugmentationIndexer
     });
   }
 
-  protected constructCatalogEmbeddingDocuments(
+  protected async constructCatalogEmbeddingDocuments(
     entities: Entity[],
     source: EmbeddingsSource,
-  ) {
-    return super.constructCatalogEmbeddingDocuments(
+  ): Promise<EmbeddingDoc[]> {
+    const headers = new Map(
+      entities.map(e => [stringifyEntityRef(e), entityHeader(e)]),
+    );
+    const docs = await super.constructCatalogEmbeddingDocuments(
       entities.map(embeddingEntity),
       source,
     );
+    return docs.map(doc => ({
+      ...doc,
+      content: `${headers.get(doc.metadata.entityRef!)}\n${doc.content}`,
+    }));
+  }
+
+  protected async constructTechDocsEmbeddingDocuments(
+    documents: TechDocsDocument[],
+    source: EmbeddingsSource,
+  ): Promise<EmbeddingDoc[]> {
+    const docs = await super.constructTechDocsEmbeddingDocuments(
+      documents,
+      source,
+    );
+    return docs.map(doc => ({
+      ...doc,
+      content: `${techDocsHeader(doc.metadata)}\n${doc.content}`,
+    }));
   }
 }
