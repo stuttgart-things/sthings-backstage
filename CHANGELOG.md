@@ -1,3 +1,10 @@
+# [1.49.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.3...v1.49.0) (2026-12-04)
+
+
+### Features
+
+* **backend:** RAG-AI catalog inventory for counting questions ([#312](https://github.com/stuttgart-things/sthings-backstage/issues/312)) ([21d4bc3](https://github.com/stuttgart-things/sthings-backstage/commit/21d4bc34703a51ab1db273e72ee5c7114642bdfb))
+
 ## [1.48.3](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.2...v1.48.3) (2026-12-04)
 
 
