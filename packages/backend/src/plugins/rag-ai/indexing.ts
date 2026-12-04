@@ -11,6 +11,9 @@ import {
 import { embeddingEntity } from './augmenter';
 
 export const DEFAULT_INDEX_SCHEDULE = '0 3 * * *';
+export const DEFAULT_CATALOG_BATCH_SIZE = 20;
+/** Rejected refs listed in the summary log line; the rest are counted. */
+const SUMMARY_REFS = 10;
 
 const TECHDOCS_REF_ANNOTATION = 'backstage.io/techdocs-ref';
 
@@ -18,14 +21,21 @@ export type RagAiIndexingOptions = {
   enabled: boolean;
   /** Crontab string, evaluated in the pod's time zone (usually UTC). */
   schedule: string;
+  /** Catalog entities per createEmbeddings call. */
+  catalogBatchSize: number;
 };
 
 export function readIndexingOptions(config: Config): RagAiIndexingOptions {
   const indexing = config.getOptionalConfig('ragAi.indexing');
+  const batchSize = indexing?.getOptionalNumber('catalogBatchSize');
   return {
     enabled: indexing?.getOptionalBoolean('enabled') ?? true,
     schedule:
       indexing?.getOptionalString('schedule')?.trim() || DEFAULT_INDEX_SCHEDULE,
+    catalogBatchSize:
+      batchSize !== undefined && Number.isInteger(batchSize) && batchSize > 0
+        ? batchSize
+        : DEFAULT_CATALOG_BATCH_SIZE,
   };
 }
 
@@ -71,6 +81,8 @@ export type IndexingDeps = {
   state: IndexState;
   /** See readIndexFingerprint. */
   fingerprint: string;
+  /** Catalog entities per createEmbeddings call, see readIndexingOptions. */
+  catalogBatchSize?: number;
 };
 
 export type EntityName = { kind: string; namespace: string; name: string };
@@ -80,10 +92,72 @@ export type IndexingResult = {
   techDocs: number;
   /** Catalog entities and TechDocs whose content did not change. */
   unchanged: number;
+  /** TechDocs that did not build; their old embeddings are kept. */
   skipped: string[];
+  /**
+   * `catalog:<ref>` and `tech-docs:<ref>` the embeddings provider rejected
+   * (e.g. 422 from a content filter); the others were indexed.
+   */
+  rejected: string[];
+  /** `catalog:<ref>` and `tech-docs:<ref>` whose call failed otherwise. */
   failed: string[];
+  /** The provider's rate limit stopped the run; the rest is left for the next one. */
+  rateLimited: boolean;
   removed: string[];
 };
+
+/** How an embeddings call failed, see classifyError. */
+export type ErrorClass = 'rate-limit' | 'rejected' | 'other';
+
+/**
+ * HTTP status of an error from the OpenAI client (also as wrapped by
+ * LangChain), if it has one.
+ */
+export function errorStatus(e: unknown): number | undefined {
+  if (!e || typeof e !== 'object') {
+    return undefined;
+  }
+  const err = e as {
+    status?: unknown;
+    statusCode?: unknown;
+    response?: { status?: unknown };
+  };
+  for (const status of [err.status, err.statusCode, err.response?.status]) {
+    if (typeof status === 'number') {
+      return status;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * - `rate-limit` (429): LangChain has already retried with backoff, further
+ *   requests of this run would fail as well.
+ * - `rejected` (413, 422): the provider refused this input (e.g. content
+ *   safety screening, too large); other inputs go through.
+ * - `other`: anything else (network, 5xx, database, ...).
+ */
+export function classifyError(e: unknown): ErrorClass {
+  const status = errorStatus(e);
+  const code = (e as { lc_error_code?: unknown } | undefined)?.lc_error_code;
+  if (status === 429 || code === 'MODEL_RATE_LIMIT') {
+    return 'rate-limit';
+  }
+  if (status === 413 || status === 422) {
+    return 'rejected';
+  }
+  return 'other';
+}
+
+/** Error name and status for the log, without the message (may quote input). */
+function describeError(e: unknown): string {
+  const status = errorStatus(e);
+  const name = e instanceof Error ? e.constructor.name || e.name : typeof e;
+  return status === undefined ? name : `${name} ${status}`;
+}
+
+/** Thrown inside the run when the provider rate-limits; ends it early. */
+class RateLimited extends Error {}
 
 /**
  * Re-creates the RAG-AI embeddings of the catalog and of all TechDocs.
@@ -94,21 +168,26 @@ export type IndexingResult = {
  * and each TechDocs entity has a content hash, and an entity is re-indexed
  * when the hash differs or it has no embeddings.
  *
- * Roadie's createEmbeddings deletes the matched embeddings before it creates
- * new ones, so a failed embeddings call (e.g. a rate limit) loses them until
- * the next run. All changed catalog entities go into one call (that is the
- * cheapest: one request per 128 chunks), TechDocs one entity at a time, and
- * an entity whose docs do not build keeps its old embeddings. Embeddings of
- * entities gone from the catalog are removed.
+ * Roadie's createEmbeddings deletes the embeddings of the matched entities
+ * before it creates new ones, so a failed call loses them until the next
+ * run: the hashes of its entities are removed. Changed catalog entities go
+ * in batches of `catalogBatchSize`; a batch the provider rejects (422) is
+ * split in halves until the rejected entities are found, which are skipped.
+ * TechDocs go one entity at a time, and an entity whose docs do not build
+ * keeps its old embeddings. A rate limit (429) ends the run early. Embeddings
+ * of entities gone from the catalog are removed.
  */
 export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   const { logger, catalog } = deps;
+  const batchSize = deps.catalogBatchSize ?? DEFAULT_CATALOG_BATCH_SIZE;
   const result: IndexingResult = {
     catalog: 0,
     techDocs: 0,
     unchanged: 0,
     skipped: [],
+    rejected: [],
     failed: [],
+    rateLimited: false,
     removed: [],
   };
   const hashes = await deps.state.load();
@@ -120,88 +199,142 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
       .update(deps.fingerprint)
       .update(JSON.stringify(content))
       .digest('hex');
-  // State keys of this run; all others belong to entities gone from the
-  // catalog (or to an older key format) and are dropped at the end.
-  const seen = new Set<string>();
+  const forget = (key: string) => deps.state.remove(key).catch(() => {});
+  const rateLimited = (what: string) => {
+    logger.warn(
+      `RAG-AI indexing: embeddings rate limit hit at ${what}, stopping this run; ` +
+        `the rest is indexed on the next run`,
+    );
+    result.rateLimited = true;
+    return new RateLimited();
+  };
 
   const { items: entities } = await catalog.getEntities(
     {},
     { token: await deps.catalogToken() },
   );
-
-  // Catalog: every changed entity in one createEmbeddings call.
-  const changed: Entity[] = [];
-  const pending = new Map<string, string>();
-  for (const entity of entities) {
-    const ref = stringifyEntityRef(entity);
-    const key = `catalog:${ref}`;
-    const hash = hashOf(embeddingEntity(entity));
-    seen.add(key);
-    if (isIndexed('catalog', ref) && hashes.get(key) === hash) {
-      result.unchanged += 1;
-    } else {
-      changed.push(entity);
-      pending.set(key, hash);
-    }
-  }
-  if (changed.length > 0) {
-    try {
-      result.catalog = await deps.indexer.createEmbeddings(
-        'catalog',
-        catalogFilter(changed, entities),
-      );
-      for (const [key, hash] of pending) {
-        await deps.state.save(key, hash);
-      }
-    } catch (e) {
-      logger.warn(
-        `RAG-AI indexing: catalog (${changed.length} entities) failed: ${e}`,
-      );
-      result.failed.push('catalog');
-      // Their embeddings may be gone: re-index them next time.
-      for (const key of pending.keys()) {
-        await deps.state.remove(key).catch(() => {});
-      }
-    }
-  }
-
-  // TechDocs: one entity at a time; each needs its docs built first.
   const withDocs = entities.filter(
     e => e.metadata.annotations?.[TECHDOCS_REF_ANNOTATION],
   );
-  for (const entity of withDocs) {
-    const name: EntityName = {
-      kind: entity.kind,
-      namespace: entity.metadata.namespace ?? 'default',
-      name: entity.metadata.name,
-    };
-    const ref = stringifyEntityRef(name);
-    const key = `tech-docs:${ref}`;
-    seen.add(key);
+  // State keys of this run; all others belong to entities gone from the
+  // catalog (or to an older key format) and are dropped at the end.
+  const seen = new Set<string>([
+    ...entities.map(e => `catalog:${stringifyEntityRef(e)}`),
+    ...withDocs.map(e => `tech-docs:${stringifyEntityRef(e)}`),
+  ]);
+
+  // Catalog: changed entities in batches, grouped by kind and namespace so
+  // that the filters stay short.
+  const changed: { entity: Entity; ref: string; hash: string }[] = [];
+  for (const entity of entities) {
+    const ref = stringifyEntityRef(entity);
+    const hash = hashOf(embeddingEntity(entity));
+    if (isIndexed('catalog', ref) && hashes.get(`catalog:${ref}`) === hash) {
+      result.unchanged += 1;
+    } else {
+      changed.push({ entity, ref, hash });
+    }
+  }
+  const groupOf = ({ entity }: { entity: Entity }) =>
+    `${entity.kind}/${entity.metadata.namespace ?? 'default'}`;
+  changed.sort((a, b) => groupOf(a).localeCompare(groupOf(b)));
+
+  const indexCatalog = async (batch: typeof changed): Promise<void> => {
     try {
-      const sections = await deps.buildTechDocs(name);
-      if (sections.length === 0) {
-        logger.warn(
-          `RAG-AI indexing: no TechDocs for ${ref}, keeping its old embeddings`,
-        );
-        result.skipped.push(ref);
-        continue;
+      result.catalog += await deps.indexer.createEmbeddings(
+        'catalog',
+        catalogFilter(
+          batch.map(c => c.entity),
+          entities,
+        ),
+      );
+      for (const { ref, hash } of batch) {
+        await deps.state.save(`catalog:${ref}`, hash);
       }
-      const hash = hashOf(sections);
-      if (isIndexed('tech-docs', ref) && hashes.get(key) === hash) {
-        result.unchanged += 1;
-        continue;
-      }
-      result.techDocs += await deps.indexer.createEmbeddings('tech-docs', {
-        kind: name.kind,
-        'metadata.namespace': name.namespace,
-        'metadata.name': name.name,
-      });
-      await deps.state.save(key, hash);
+      return;
     } catch (e) {
-      logger.warn(`RAG-AI indexing: TechDocs of ${ref} failed: ${e}`);
-      result.failed.push(`tech-docs:${ref}`);
-      await deps.state.remove(key).catch(() => {});
+      // Their embeddings may be gone: re-index them next time.
+      for (const { ref } of batch) {
+        await forget(`catalog:${ref}`);
+      }
+      const errorClass = classifyError(e);
+      if (errorClass === 'rate-limit') {
+        throw rateLimited(`catalog (${batch.length} entities)`);
+      }
+      if (errorClass === 'rejected' && batch.length > 1) {
+        const half = Math.ceil(batch.length / 2);
+        await indexCatalog(batch.slice(0, half));
+        await indexCatalog(batch.slice(half));
+        return;
+      }
+      if (errorClass === 'rejected') {
+        logger.warn(
+          `RAG-AI indexing: catalog entity ${batch[0].ref} rejected by the embeddings provider (${describeError(e)}), skipping it`,
+        );
+        result.rejected.push(`catalog:${batch[0].ref}`);
+        return;
+      }
+      logger.warn(
+        `RAG-AI indexing: catalog (${batch.length} entities) failed: ${e}`,
+      );
+      result.failed.push(...batch.map(({ ref }) => `catalog:${ref}`));
+    }
+  };
+
+  try {
+    for (let i = 0; i < changed.length; i += batchSize) {
+      await indexCatalog(changed.slice(i, i + batchSize));
+    }
+
+    // TechDocs: one entity at a time; each needs its docs built first.
+    for (const entity of withDocs) {
+      const name: EntityName = {
+        kind: entity.kind,
+        namespace: entity.metadata.namespace ?? 'default',
+        name: entity.metadata.name,
+      };
+      const ref = stringifyEntityRef(name);
+      const key = `tech-docs:${ref}`;
+      try {
+        const sections = await deps.buildTechDocs(name);
+        if (sections.length === 0) {
+          logger.warn(
+            `RAG-AI indexing: no TechDocs for ${ref}, keeping its old embeddings`,
+          );
+          result.skipped.push(ref);
+          continue;
+        }
+        const hash = hashOf(sections);
+        if (isIndexed('tech-docs', ref) && hashes.get(key) === hash) {
+          result.unchanged += 1;
+          continue;
+        }
+        result.techDocs += await deps.indexer.createEmbeddings('tech-docs', {
+          kind: name.kind,
+          'metadata.namespace': name.namespace,
+          'metadata.name': name.name,
+        });
+        await deps.state.save(key, hash);
+      } catch (e) {
+        await forget(key);
+        const errorClass = classifyError(e);
+        if (errorClass === 'rate-limit') {
+          throw rateLimited(`TechDocs of ${ref}`);
+        }
+        if (errorClass === 'rejected') {
+          logger.warn(
+            `RAG-AI indexing: TechDocs of ${ref} rejected by the embeddings provider (${describeError(e)}), skipping them`,
+          );
+          result.rejected.push(key);
+        } else {
+          logger.warn(`RAG-AI indexing: TechDocs of ${ref} failed: ${e}`);
+          result.failed.push(key);
+        }
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof RateLimited)) {
+      throw e;
     }
   }
 
@@ -219,12 +352,25 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   }
 
   logger.info(
-    `RAG-AI indexing done: ${result.catalog} catalog and ${result.techDocs} TechDocs embeddings, ` +
+    `RAG-AI indexing done${result.rateLimited ? ' (stopped early by a rate limit)' : ''}: ` +
+      `${result.catalog} catalog and ${result.techDocs} TechDocs embeddings, ` +
       `unchanged ${result.unchanged}, skipped ${result.skipped.length}, ` +
+      `rejected ${result.rejected.length}${listRefs(result.rejected)}, ` +
       `failed ${result.failed.length}, ` +
       `removed ${result.removed.length} entities no longer in the catalog`,
   );
   return result;
+}
+
+/** ` (a, b, +3 more)` for the summary line. */
+function listRefs(refs: string[]): string {
+  if (refs.length === 0) {
+    return '';
+  }
+  const more = refs.length - SUMMARY_REFS;
+  return ` (${refs.slice(0, SUMMARY_REFS).join(', ')}${
+    more > 0 ? `, +${more} more` : ''
+  })`;
 }
 
 /**

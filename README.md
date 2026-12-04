@@ -267,6 +267,7 @@ ragAi:
   indexing:
     enabled: ${RAG_INDEX_ENABLED:-true}
     schedule: ${RAG_INDEX_SCHEDULE:-0 3 * * *}
+    catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-20}
 
 ai:
   supportedSources: ["catalog", "tech-docs"]
@@ -305,14 +306,16 @@ The `llm` module re-indexes catalog and TechDocs on a schedule (Backstage schedu
 `packages/backend/src/plugins/rag-ai/indexing.ts`). It needs no token and, with several
 replicas, runs once per schedule.
 
-| Variable             | Default     | Description                                                       |
-| -------------------- | ----------- | ----------------------------------------------------------------- |
-| `RAG_INDEX_ENABLED`  | `true`      | `false` turns the scheduled indexing off (RAG-AI itself stays on) |
-| `RAG_INDEX_SCHEDULE` | `0 3 * * *` | crontab, pod time zone (usually UTC)                              |
+| Variable                       | Default     | Description                                                       |
+| ------------------------------ | ----------- | ----------------------------------------------------------------- |
+| `RAG_INDEX_ENABLED`            | `true`      | `false` turns the scheduled indexing off (RAG-AI itself stays on) |
+| `RAG_INDEX_SCHEDULE`           | `0 3 * * *` | crontab, pod time zone (usually UTC)                              |
+| `RAG_INDEX_CATALOG_BATCH_SIZE` | `20`        | changed catalog entities per embeddings call                      |
 
 A run:
 
-1. indexes the catalog entities that changed, **all in one call**,
+1. indexes the catalog entities that changed **in batches** of `catalogBatchSize`
+   (grouped by kind and namespace),
 2. builds the TechDocs of each entity with a `backstage.io/techdocs-ref` annotation
    (`/api/techdocs/sync/...`; built docs are not persisted across pod restarts) and
    indexes the changed ones **per entity**,
@@ -331,8 +334,23 @@ embeddings. The content hashes live in the table `rag_ai_index_state` next to
 `embeddings`; the hash includes the embeddings model and chunking, so changing them
 re-indexes everything. A night without changes costs no embeddings request; one changed
 entity (e.g. an edited template) costs about one. A full run (first run, model
-change, or after `DELETE FROM rag_ai_index_state;`) costs one request per 128 catalog
-chunks plus about one per TechDocs entity.
+change, or after `DELETE FROM rag_ai_index_state;`) costs one request per catalog batch
+(more if a batch has over 128 chunks) plus about one per TechDocs entity.
+
+Roadie's `createEmbeddings` deletes the embeddings of the matched entities before it
+creates new ones, so a failed call loses them until the next run; the hashes of its
+entities are removed so that they are re-indexed then. A failed call is handled by the
+provider's answer (after LangChain's own retries):
+
+- `422`/`413`, input rejected (e.g. by a content filter): a catalog batch is split in
+  halves until the rejected entities are found, and only those are skipped; rejected
+  TechDocs skip that entity. The run goes on.
+- `429`, rate limit: the run stops; what is left is indexed on the next run.
+- anything else: the batch (or TechDocs entity) counts as failed, the run goes on.
+
+Each skipped entity is logged with the error class and status, not the message (it
+may quote the input). The summary line counts rejected and failed entities and lists
+up to 10 rejected refs.
 
 Roadie deletes the embeddings of the matched entities before creating new ones, so a
 failed embeddings request (e.g. a rate limit) loses the changed catalog entities or one

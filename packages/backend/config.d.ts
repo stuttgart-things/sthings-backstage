@@ -26,6 +26,12 @@ export interface Config {
       enabled?: boolean | string;
       /** Crontab string in the pod's time zone, defaults to `0 3 * * *` (RAG_INDEX_SCHEDULE). */
       schedule?: string;
+      /**
+       * Changed catalog entities per embeddings call, defaults to 20
+       * (RAG_INDEX_CATALOG_BATCH_SIZE). Smaller batches lose less when the
+       * provider rejects a request, larger ones need fewer requests.
+       */
+      catalogBatchSize?: number | string;
     };
   };
   /** machinery-order-service (#291, docs/machinery-order.md). Unset = off. */

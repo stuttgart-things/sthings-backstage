@@ -149,6 +149,7 @@ export default createBackendModule({
                   ).rows,
                 state: await createIndexState(db),
                 fingerprint: readIndexFingerprint(config),
+                catalogBatchSize: indexing.catalogBatchSize,
               });
             },
           });

@@ -251,6 +251,9 @@ ragAi:
     enabled: ${RAG_INDEX_ENABLED:-true}
     # Crontab, pod time zone (usually UTC).
     schedule: ${RAG_INDEX_SCHEDULE:-0 3 * * *}
+    # Changed catalog entities per embeddings call; a rejected call is
+    # split until the rejected entities are found.
+    catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-20}
 
 ai:
   supportedSources: ['catalog', 'tech-docs']
