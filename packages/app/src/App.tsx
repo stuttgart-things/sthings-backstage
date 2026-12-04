@@ -31,6 +31,8 @@ import {
   ClaimMachineryPickerFieldExtension,
   ClaimMachineryMultiClaimFieldExtension,
   MachineryClaimPickerFieldExtension,
+  MachineryOrderClusterPickerFieldExtension,
+  MachineryOrderTemplatePickerFieldExtension,
   OrderOwnerPickerFieldExtension,
   TemplateCard,
   templateGroups,
@@ -172,6 +174,8 @@ const routes = (
         <ClaimMachineryMultiClaimFieldExtension />
         <MachineryClaimPickerFieldExtension />
         <OrderOwnerPickerFieldExtension />
+        <MachineryOrderTemplatePickerFieldExtension />
+        <MachineryOrderClusterPickerFieldExtension />
       </ScaffolderFieldExtensions>
     </Route>
     <Route path="/api-docs" element={<ApiExplorerPage />} />
