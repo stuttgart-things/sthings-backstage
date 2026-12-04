@@ -270,12 +270,14 @@ values in the form (`effectiveSchema.ts`):
 | `hidden` | Not shown; its default applies |
 | `identity: user` | Read-only ("Set from your sign-in"); no value is sent, the service sets it from the login |
 | `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner` |
-| `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list |
+| `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list; a number parameter is sent as a number, also from an enum |
 | `required`, `minLength`/`maxLength`, `pattern`, `profilePattern` | Checked on the input; shown once the input was changed or the step was refused |
 
-Value: the parameter object for the action (`parameters`): the values given,
-fixed values forced in, values of inactive parameters dropped. A parameter
-that was not filled in is not sent, so the service applies its default.
+Value: the parameter object for the action (`parameters`): the values given
+for parameters of the template, fixed values forced in, values of inactive
+parameters dropped. An empty value (an input left empty or cleared, an empty
+list, "Not set") is not sent, so the service applies the default. Keys that
+are not parameters of the template are dropped.
 
 **Validation is client-side** (an order service validate endpoint is tracked
 in machinery-order-service#64). The field's validator reads the template's
@@ -284,13 +286,18 @@ schema again and refuses the step with one message per invalid parameter
 service unavailable, not configured) refuses it with that message. The
 service checks again when the order is placed: a 400 then ends the task with
 its per-parameter message (see the action above), as the form is gone by
-then.
+then. Showing the service's 400 field errors on the inputs (the remaining part
+of #263) needs that validate endpoint and stays open.
 
 The field shows the same states as the pickers (not configured, sign-in,
 loading, errors with retry), "Select a template first." without a template,
-and drops its value when the template changes. It sets the scaffolder secret
-`orderToken` to the user's token while signed in (empty otherwise); the token
-is never in the form data.
+and drops its value when the template changes, also when the template was
+changed on an earlier step and the field comes back. A step refused with
+"sign-in expired" makes it check the session again and offer sign-in. It sets
+the scaffolder secret `orderToken` to the user's token while signed in (empty
+otherwise) and asks the auth API again when the template loads and on every
+change, so a form left open sends a refreshed token; the token is never in
+the form data.
 
 | `ui:options` | Default | |
 |---|---|---|

@@ -110,6 +110,8 @@ interface Setup {
   props?: Record<string, unknown>;
 }
 
+let fieldCount = 0;
+
 function renderField(setup: Setup = {}) {
   const getAccessToken = setup.token ?? jest.fn(async () => 'token-1');
   const orderApi = setup.orderApi ?? api();
@@ -121,7 +123,9 @@ function renderField(setup: Setup = {}) {
   // Like the form: formData follows onChange.
   let value: unknown = (setup.props as any)?.formData;
   const props: Record<string, unknown> = {
-    idSchema: { $id: 'root_params' },
+    // A new field per test: the field remembers which template its value
+    // was made for, by id.
+    idSchema: { $id: `root_params_${++fieldCount}` },
     schema: {},
     uiSchema: {},
     rawErrors: [],
@@ -254,6 +258,13 @@ describe('evaluateOrder', () => {
       owner: 'g',
     });
     expect(evaluateOrder(ID, { requester: 'someone' }).values).toEqual({});
+  });
+
+  it('sends only non-empty values of parameters, numbers as numbers', () => {
+    expect(
+      evaluateOrder(ID, { owner: '', disks: '3', stray: 'x' }).values,
+    ).toEqual({ disks: 3 });
+    expect(evaluateOrder(ID, { owner: [], disks: ' ' }).values).toEqual({});
   });
 });
 
@@ -683,14 +694,140 @@ describe('machineryOrderParametersValidation', () => {
   ])('refuses %s with the message', async (_, setup, message) => {
     expect(await validate({ name: 'team-abcdef' }, setup)).toEqual([message]);
   });
+});
 
-  it('takes the template shown by the field when it is on an earlier step', async () => {
-    const getTemplate = jest.fn(async () => DB);
-    renderField({
-      props: { formContext: { formData: { template: 'db' } } },
+describe('MachineryOrderParameters: what is sent', () => {
+  it('carries no values over to another template picked on an earlier step', async () => {
+    const idSchema = { $id: 'root_params_carry' };
+    const first = renderField({ props: { idSchema } });
+    fireEvent.change(await loaded(), { target: { value: 'team-abcdef' } });
+    const carried = first.lastValue();
+    expect(carried).toMatchObject({ name: 'team-abcdef' });
+    first.unmount();
+    // Back on the first step, db picked, forward again: the field mounts
+    // with the value made for vm.
+    const second = renderField({
+      props: {
+        idSchema,
+        formData: { ...carried, engine: 'mysql' },
+        formContext: { formData: { template: 'db' } },
+      },
     });
     await screen.findByRole('textbox', { name: 'Engine' });
-    expect(await validate({}, { getTemplate }, {})).toEqual([]);
-    expect(getTemplate).toHaveBeenCalledWith('db', 'token-1');
+    await waitFor(() =>
+      expect(second.onChange).toHaveBeenCalledWith(undefined),
+    );
+    expect(second.lastValue()).toEqual({});
+    expect(screen.getByRole('textbox', { name: 'Engine' })).toHaveValue('pg');
+  });
+
+  it('keeps a value of the same template when the field comes back', async () => {
+    const idSchema = { $id: 'root_params_back' };
+    const first = renderField({ props: { idSchema } });
+    fireEvent.change(await loaded(), { target: { value: 'team-abcdef' } });
+    const kept = first.lastValue();
+    first.unmount();
+    const second = renderField({ props: { idSchema, formData: kept } });
+    expect(await loaded()).toHaveValue('team-abcdef');
+    await settle();
+    expect(second.onChange).not.toHaveBeenCalledWith(undefined);
+    expect(second.lastValue()).toMatchObject({ name: 'team-abcdef' });
+  });
+
+  it('sends only parameters of the template', async () => {
+    const { lastValue } = renderField({
+      props: {
+        formData: { engine: 'mysql', stray: 'x' },
+        formContext: { formData: { template: 'db' } },
+      },
+    });
+    await screen.findByRole('textbox', { name: 'Engine' });
+    await waitFor(() => expect(lastValue()).toEqual({ engine: 'mysql' }));
+  });
+
+  const EMPTY = template('empty', [
+    { name: 'host', title: 'Host', type: 'string' },
+    { name: 'disks', title: 'Disks', type: 'number' },
+    { name: 'tags', title: 'Tags', type: 'array' },
+    { name: 'os', title: 'OS', enum: ['u', 'r'] },
+  ]);
+
+  it.each<[string, () => HTMLElement, string]>([
+    ['text', () => screen.getByRole('textbox', { name: 'Host' }), 'host'],
+    [
+      'number',
+      () => screen.getByRole('spinbutton', { name: 'Disks' }),
+      'disks',
+    ],
+    ['list', () => screen.getByRole('textbox', { name: 'Tags' }), 'tags'],
+  ])('does not send a %s input typed and cleared', async (_, get, key) => {
+    const { lastValue } = renderField({
+      orderApi: api({ getTemplate: jest.fn(async () => EMPTY) }),
+    });
+    await screen.findByRole('textbox', { name: 'Host' });
+    const input = get();
+    fireEvent.change(input, { target: { value: '2' } });
+    expect(lastValue()).toHaveProperty(key);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(lastValue()).not.toHaveProperty(key);
+  });
+
+  it('does not send "Not set"', async () => {
+    const { lastValue } = renderField({
+      orderApi: api({ getTemplate: jest.fn(async () => EMPTY) }),
+    });
+    await screen.findByRole('textbox', { name: 'Host' });
+    pick(/OS/, 'r');
+    expect(lastValue()).toEqual({ os: 'r' });
+    pick(/OS/, 'Not set');
+    expect(lastValue()).toEqual({});
+  });
+
+  it('sends numbers for a number parameter with an enum, also when narrowed', async () => {
+    const nums = template('nums', [
+      { name: 'tier', title: 'Tier', enum: ['a', 'b'], default: 'a' },
+      {
+        name: 'cpus',
+        title: 'CPUs',
+        type: 'number',
+        enum: ['2', '4', '8'],
+        enumWhen: { tier: { b: ['4', '8'] } },
+      },
+    ]);
+    const { lastValue } = renderField({
+      orderApi: api({ getTemplate: jest.fn(async () => nums) }),
+    });
+    await screen.findByRole('button', { name: /CPUs/ });
+    pick(/CPUs/, '2');
+    expect(lastValue()).toEqual({ cpus: 2 });
+    pick(/Tier/, 'b');
+    expect(lastValue()).toEqual({ tier: 'b', cpus: 4 });
+  });
+});
+
+describe('MachineryOrderParameters: token', () => {
+  it('puts a silently refreshed token into the secret on the next change', async () => {
+    let current = 'token-1';
+    const token = jest.fn(async () => current);
+    renderField({ token });
+    const input = await loaded();
+    await waitFor(() => expect(secrets[ORDER_TOKEN_SECRET]).toBe('token-1'));
+    current = 'token-2';
+    fireEvent.change(input, { target: { value: 'team-abcdef' } });
+    await waitFor(() => expect(secrets[ORDER_TOKEN_SECRET]).toBe('token-2'));
+  });
+
+  it('offers sign-in when the validator refused the step as expired', async () => {
+    let current = 'token-1';
+    const token = jest.fn(async () => current);
+    const { update } = renderField({ token });
+    await loaded();
+    current = '';
+    update({
+      rawErrors: ['Your sign-in has expired. Sign in again to continue.'],
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Sign in with ZITADEL' }),
+    ).toBeEnabled();
   });
 });

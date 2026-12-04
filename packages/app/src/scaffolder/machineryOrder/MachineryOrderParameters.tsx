@@ -6,17 +6,20 @@
  * enumWhen, pattern and profilePattern, required, minLength/maxLength,
  * fixed) is evaluated by effectiveSchema.ts. The value is the parameter
  * object for the action `machinery-order:create`: fixed values forced in,
- * values of parameters that do not apply dropped.
+ * values of parameters that do not apply, empty values and keys that are
+ * not parameters dropped.
  *
  * Validation is client-side: errors show on the inputs, and the field's
  * validator ({@link machineryOrderParametersValidation}) reads the schema
  * again and refuses the step while a parameter is invalid. The service
  * checks again when the order is placed; a 400 there ends the task with
- * its per-parameter message (the form is gone by then).
+ * its per-parameter message (the form is gone by then); showing those on
+ * the inputs needs a validate endpoint of the order service.
  *
  * The field also puts the user's order token into the scaffolder secret
- * `orderToken`, which the action sends. The token is never in the form
- * data.
+ * `orderToken`, which the action sends, and asks the auth API again on
+ * every change so a refreshed token replaces it. The token is never in the
+ * form data.
  *
  * ui:options:
  *   templateField: the form field that holds the template name.
@@ -49,6 +52,7 @@ import { machineryOrderApiRef } from './api';
 import {
   evaluateSchema,
   FieldState,
+  isEmpty,
   SchemaEvaluation,
   TemplateParameter,
   Values,
@@ -115,10 +119,22 @@ export function orderInput(
   return out;
 }
 
+/** A number parameter's value as a number where it reads as one. */
+function toNumber(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(toNumber);
+  if (typeof v !== 'string' || v.trim() === '') return v;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : v;
+}
+
 /**
  * {@link evaluateSchema} with the service's identity rules: a parameter
  * bound to the orderer (`identity: user` or `owner`) is never missing, as
  * the service fills it from the login. A number parameter takes numbers.
+ *
+ * `values` (what is sent) holds only parameters of the template, never an
+ * empty value (blank, empty list: the service applies the default), and
+ * numbers for number parameters. Fixed values stay forced in.
  */
 export function evaluateOrder(
   params: TemplateParameter[],
@@ -141,9 +157,16 @@ export function evaluateOrder(
       errors[p.name] = PARAMETER_MESSAGES.number;
     }
   }
+  const byName = new Map(params.map(p => [p.name, p]));
+  const send: Values = {};
+  for (const [name, v] of Object.entries(ev.values)) {
+    const p = byName.get(name);
+    if (!p || (isEmpty(v) && !p.fixed)) continue;
+    send[name] = p.type === 'number' ? toNumber(v) : v;
+  }
   return {
     fields: ev.fields.map(f => ({ ...f, error: errors[f.parameter.name] })),
-    values: ev.values,
+    values: send,
     errors,
     valid: Object.keys(errors).length === 0,
   };
@@ -208,11 +231,11 @@ function parseNumber(text: string): unknown {
 }
 
 /**
- * The template the mounted field shows, by its templateField. The
- * validator runs per step and sees only that step's values; with the
- * template on an earlier step it takes the name from here.
+ * The template a field's value was made for, by the field's id. A field on
+ * a later step is mounted again after going back; its value must not be
+ * carried over to another template picked meanwhile.
  */
-const shownTemplates = new Map<string, string>();
+const valueOwners = new Map<string, string>();
 
 function projectIdOf(configured: unknown): string {
   return typeof configured === 'string' ? configured.trim() : '';
@@ -234,13 +257,11 @@ export const machineryOrderParametersValidation: CustomFieldValidator<
   }
   const options = (context.uiSchema?.['ui:options'] ?? {}) as ParametersOptions;
   const field = options.templateField || DEFAULT_TEMPLATE_FIELD;
-  // On this step: its value, also when emptied; else the field's.
-  const step = context.formData ?? {};
-  const inStep = Object.prototype.hasOwnProperty.call(step, field)
-    ? step[field]
-    : shownTemplates.get(field);
+  // The scaffolder passes the values of all steps, so the template field
+  // is here also when it is on an earlier step.
+  const picked = context.formData?.[field];
   const templateName =
-    typeof inStep === 'string' && inStep.trim() ? inStep : undefined;
+    typeof picked === 'string' && picked.trim() ? picked : undefined;
   if (!templateName) {
     validation.addError(PARAMETER_MESSAGES.selectTemplate);
     return;
@@ -309,34 +330,68 @@ export const MachineryOrderParameters = ({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
-  // The token for the action. Only status and token trigger: setSecrets
-  // re-renders the form, so a new order object must not.
+  const id = idSchema?.$id ?? 'parameters';
+  // Sets the value and records the template it was made for.
+  const emit = useCallback(
+    (v: Values | undefined, template?: string) => {
+      if (v === undefined || !template) valueOwners.delete(id);
+      else valueOwners.set(id, template);
+      onChange(v as Values);
+    },
+    [id, onChange],
+  );
+
+  // The token for the action, set only when it changed: setSecrets
+  // re-renders the form.
+  const authApi = useApi(oidcAuthApiRef);
+  const projectId = projectIdOf(
+    useApi(configApiRef).getOptional(ZITADEL_PROJECT_ID_CONFIG),
+  );
+  const secretToken = useRef<string>();
+  const putToken = useCallback(
+    (t: string) => {
+      if (secretToken.current === t) return;
+      secretToken.current = t;
+      setSecrets({ [ORDER_TOKEN_SECRET]: t });
+    },
+    [setSecrets],
+  );
   const { status: tokenStatus, token: orderToken } = order;
   useEffect(() => {
-    if (tokenStatus === 'signedIn' && orderToken) {
-      setSecrets({ [ORDER_TOKEN_SECRET]: orderToken });
-    } else if (tokenStatus !== 'loading') {
-      setSecrets({ [ORDER_TOKEN_SECRET]: '' });
-    }
-  }, [tokenStatus, orderToken, setSecrets]);
+    if (tokenStatus === 'signedIn' && orderToken) putToken(orderToken);
+    else if (tokenStatus !== 'loading') putToken('');
+  }, [tokenStatus, orderToken, putToken]);
+  // The auth API refreshes its token silently; a form left open would
+  // otherwise send an expired one. Asked again (no popup, cached by the
+  // auth API) when the template loads and on every change.
+  const freshToken = useCallback(() => {
+    if (!projectId) return;
+    getOrderToken(authApi, projectId).then(
+      t => {
+        if (t) putToken(t);
+      },
+      () => {},
+    );
+  }, [authApi, projectId, putToken]);
 
+  // A step refused with "sign-in expired" by the validator (which reads on
+  // its own): ask the session again, so the field offers sign-in.
+  const expired = (rawErrors ?? []).includes(MESSAGES.signInExpired);
+  const refreshRef = useRef(order.refresh);
+  refreshRef.current = order.refresh;
   useEffect(() => {
-    if (!templateName) {
-      shownTemplates.delete(templateField);
-      return undefined;
-    }
-    shownTemplates.set(templateField, templateName);
-    return () => {
-      if (shownTemplates.get(templateField) === templateName) {
-        shownTemplates.delete(templateField);
-      }
-    };
-  }, [templateField, templateName]);
+    if (expired) refreshRef.current();
+  }, [expired]);
 
   // Values belong to the template they were entered (or loaded with the
   // form) for: on another template they are dropped at once, also when
-  // the read of the new one fails.
-  const valueTemplate = useRef(templateName);
+  // the read of the new one fails, and when the field comes back on a
+  // later step after the template was changed.
+  const valueTemplate = useRef(
+    formData !== undefined && valueOwners.has(id)
+      ? valueOwners.get(id)
+      : templateName,
+  );
   const loadedFor = useRef<string>();
   useEffect(() => {
     if (valueTemplate.current === templateName) return;
@@ -345,8 +400,8 @@ export const MachineryOrderParameters = ({
     setRaw({});
     setDrafts({});
     setTouched({});
-    onChange(undefined as unknown as Values);
-  }, [templateName, onChange, setRaw]);
+    emit(undefined);
+  }, [templateName, emit, setRaw]);
 
   // Once per template: narrow the values to what the schema allows and
   // put the parameters to send into the form.
@@ -357,8 +412,9 @@ export const MachineryOrderParameters = ({
     const all = result.data.spec?.parameters ?? [];
     const start = narrowToAllowed(all, rawRef.current);
     setRaw(start);
-    onChange(evaluateOrder(all, start).values);
-  }, [result, templateName, onChange, setRaw]);
+    emit(evaluateOrder(all, start).values, templateName);
+    freshToken();
+  }, [result, templateName, emit, setRaw, freshToken]);
 
   const title = schema.title || 'Parameters';
   const frame = (body: JSX.Element) => (
@@ -386,13 +442,13 @@ export const MachineryOrderParameters = ({
 
   const evaluation = evaluateOrder(params, raw);
   const submitted = (rawErrors?.length ?? 0) > 0;
-  const id = idSchema?.$id ?? 'parameters';
 
   const set = (name: string, value: unknown) => {
     const next = narrowToAllowed(params, { ...rawRef.current, [name]: value });
     setRaw(next);
     setTouched(t => (t[name] ? t : { ...t, [name]: true }));
-    onChange(evaluateOrder(params, next).values);
+    emit(evaluateOrder(params, next).values, templateName);
+    freshToken();
   };
   const setDraft = (name: string, text: string, value: unknown) => {
     setDrafts(d => ({ ...d, [name]: text }));
