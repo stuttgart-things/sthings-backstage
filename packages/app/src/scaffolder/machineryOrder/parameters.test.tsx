@@ -831,3 +831,137 @@ describe('MachineryOrderParameters: token', () => {
     ).toBeEnabled();
   });
 });
+
+describe('MachineryOrderParameters: the picked management cluster', () => {
+  const BUCKET = template('bucket', [
+    { name: 'name', title: 'Name', type: 'string', default: 'b1' },
+    {
+      name: 'provider_config',
+      title: 'Provider config',
+      type: 'string',
+      default: 'store-a',
+      enum: ['store-a', 'store-b'],
+      enumWhen: {
+        management_cluster: { 'mc-b': ['store-b'], 'mc-c': ['store-b'] },
+      },
+    },
+    {
+      name: 'versioning',
+      title: 'Versioning',
+      type: 'boolean',
+      showWhen: { management_cluster: ['mc-b'] },
+    },
+    { name: 'management_cluster', default: 'mc-x', hidden: true },
+  ]);
+  const bucketApi = () => api({ getTemplate: jest.fn(async () => BUCKET) });
+  const onCluster = (managementCluster?: string) => ({
+    formContext: {
+      formData: { template: 'bucket', managementCluster },
+    },
+  });
+
+  it('narrows by the picked cluster and replaces the default', async () => {
+    const { lastValue } = renderField({
+      orderApi: bucketApi(),
+      props: onCluster('mc-b'),
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    // showWhen on the cluster applies, too.
+    expect(
+      screen.getByRole('checkbox', { name: 'Versioning' }),
+    ).toBeInTheDocument();
+  });
+
+  it('is unchanged without a picked cluster', async () => {
+    const { lastValue } = renderField({
+      orderApi: bucketApi(),
+      props: onCluster(undefined),
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    expect(optionsOf(/Provider config/)).toEqual([
+      'Not set',
+      'store-a',
+      'store-b',
+    ]);
+    await waitFor(() => expect(lastValue()).toEqual({}));
+    expect(
+      screen.queryByRole('checkbox', { name: 'Versioning' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('narrows again when the cluster changes', async () => {
+    const { lastValue, update } = renderField({
+      orderApi: bucketApi(),
+      props: { ...onCluster('mc-a'), formData: { provider_config: 'store-a' } },
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-a' }),
+    );
+    update(onCluster('mc-c'));
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+  });
+
+  it('never sends a parameter the service sets', () => {
+    expect(
+      evaluateOrder(
+        BUCKET.spec.parameters,
+        { management_cluster: 'mc-b', order_id: 'x' },
+        { managementCluster: 'mc-b' },
+      ).values,
+    ).toEqual({});
+  });
+
+  it('the validator refuses a value the picked cluster does not allow', async () => {
+    const addError = jest.fn();
+    const apis = new Map<string, unknown>([
+      [
+        configApiRef.id,
+        new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
+      ],
+      [oidcAuthApiRef.id, { getAccessToken: jest.fn(async () => 'token-1') }],
+      [machineryOrderApiRef.id, bucketApi()],
+    ]);
+    const run = (formData: Record<string, unknown>) =>
+      machineryOrderParametersValidation(
+        { provider_config: 'store-a' },
+        { addError } as any,
+        {
+          apiHolder: { get: (ref: { id: string }) => apis.get(ref.id) },
+          formData,
+          schema: {},
+          uiSchema: {},
+        } as any,
+      );
+    await run({ template: 'bucket', managementCluster: 'mc-b' });
+    expect(addError.mock.calls.map(c => c[0])).toEqual([
+      'Provider config: management_cluster mc-b allows only store-b, got store-a',
+    ]);
+    addError.mockClear();
+    await run({ template: 'bucket' });
+    expect(addError).not.toHaveBeenCalled();
+    // Another key is not the cluster without ui:options.clusterField.
+    await run({ template: 'bucket', target: 'mc-b' });
+    expect(addError).not.toHaveBeenCalled();
+  });
+
+  it('reads the cluster from the field named in ui:options', async () => {
+    const { lastValue } = renderField({
+      orderApi: bucketApi(),
+      props: {
+        formContext: { formData: { template: 'bucket', target: 'mc-b' } },
+        uiSchema: { 'ui:options': { clusterField: 'target' } },
+      },
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+  });
+});

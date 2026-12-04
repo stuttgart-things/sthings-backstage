@@ -269,6 +269,8 @@ values in the form (`effectiveSchema.ts`):
 | `fixed` | Read-only with its value ("Set by your role"); the fixed value is sent, whatever the form held |
 | `hidden` | Not shown; its default applies |
 | `identity: user` | Read-only ("Set from your sign-in"); no value is sent, the service sets it from the login |
+| `management_cluster` | Takes the picked management cluster (see `clusterField`) for `showWhen`/`enumWhen`, as the service sets it from the order's cluster; never sent |
+| `order_id`, `source_path`, `environment_config` | Set by the service; never sent (the service refuses an order that sets them), shown read-only if not hidden |
 | `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner` |
 | `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list; a number parameter is sent as a number, also from an enum |
 | `required`, `minLength`/`maxLength`, `pattern`, `profilePattern` | Checked on the input; shown once the input was changed or the step was refused |
@@ -302,6 +304,15 @@ the form data.
 | `ui:options` | Default | |
 |---|---|---|
 | `templateField` | `template` | The form field with the template name, as for the cluster picker |
+| `clusterField` | `managementCluster` | The form field with the picked management cluster (`MachineryOrderClusterPicker`): on the same or an earlier step, a top-level key |
+
+With a cluster picked, the parameters are judged as the service will judge
+them on that cluster: an enum narrowed by `enumWhen` on `management_cluster`
+offers only what the cluster allows, and a value or default it does not
+allow is replaced by the first allowed one, also when the cluster changes.
+Without a picked cluster, `management_cluster` keeps its default. The
+validator uses the same cluster. The value compared is the cluster's name as
+the picker offers it.
 
 Mark the field `required`: its value is set only once the template's
 parameters are loaded, so a step whose parameters never loaded is refused,
@@ -329,6 +340,7 @@ parameters:
         ui:field: MachineryOrderParameters
         ui:options:
           templateField: template
+          clusterField: managementCluster # same or an earlier step
 
 steps:
   - id: order
