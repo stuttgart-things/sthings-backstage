@@ -58,26 +58,31 @@ describe('buildInventory', () => {
     const docs = buildInventory(catalog).slice(1);
     expect(docs.map(d => [d.id, d.subject, d.total, d.items])).toEqual([
       [
-        'Component/service',
+        'kind:Component/type:service',
         'Component entities of type service',
         2,
         ['b-service', 'team-a/a-service'],
       ],
-      ['Group/team', 'Group entities of type team', 1, ['team-a']],
-      ['Resource', 'Resource entities without type', 1, ['example-bucket']],
+      ['kind:Group/type:team', 'Group entities of type team', 1, ['team-a']],
       [
-        'Resource/cluster',
+        'kind:Resource',
+        'Resource entities without type',
+        1,
+        ['example-bucket'],
+      ],
+      [
+        'kind:Resource/type:cluster',
         'Resource entities of type cluster',
         1,
         ['example-cluster'],
       ],
       [
-        'Resource/vm',
+        'kind:Resource/type:vm',
         'Resource entities of type vm',
         3,
         ['example-vm-00', 'example-vm-01', 'example-vm-02'],
       ],
-      ['System', 'System entities', 1, ['platform']],
+      ['kind:System', 'System entities', 1, ['platform']],
     ]);
   });
 
@@ -90,7 +95,23 @@ describe('buildInventory', () => {
   it('treats a non-string type as no type', () => {
     expect(
       buildInventory([entity('Resource', 'x', 42)]).map(d => d.id),
-    ).toEqual([INVENTORY_OVERVIEW, 'Resource']);
+    ).toEqual([INVENTORY_OVERVIEW, 'kind:Resource']);
+  });
+
+  it('groups kinds and types case-insensitively, independent of order', () => {
+    const mixed = [
+      entity('resource', 'b', 'VM'),
+      entity('Resource', 'a', 'vm'),
+      entity('Overview', 'x'),
+    ];
+    for (const entities of [mixed, [...mixed].reverse()]) {
+      expect(buildInventory(entities).map(d => [d.id, d.items])).toEqual([
+        [INVENTORY_OVERVIEW, ['Overview: 1', 'Resource: 2 (type vm: 2)']],
+        // a kind named "overview" does not collide with the overview
+        ['kind:Overview', ['x']],
+        ['kind:Resource/type:vm', ['a', 'b']],
+      ]);
+    }
   });
 
   it('builds nothing for an empty catalog', () => {
@@ -100,7 +121,7 @@ describe('buildInventory', () => {
 
 describe('inventoryChunks', () => {
   const vmDoc = () =>
-    buildInventory(vms(37)).find(d => d.id === 'Resource/vm')!;
+    buildInventory(vms(37)).find(d => d.id === 'kind:Resource/type:vm')!;
 
   it('fits a short list in one chunk', () => {
     const [overview] = buildInventory(vms(2));
@@ -134,7 +155,7 @@ describe('inventoryChunks', () => {
     const doc = buildInventory([
       entity('System', 'a'.repeat(50)),
       entity('System', 'b'),
-    ]).find(d => d.id === 'System')!;
+    ]).find(d => d.id === 'kind:System')!;
     expect(
       inventoryChunks(doc, '2026-12-04', 10).map(c => c.split('\n')[1]),
     ).toEqual(['a'.repeat(50), 'b']);

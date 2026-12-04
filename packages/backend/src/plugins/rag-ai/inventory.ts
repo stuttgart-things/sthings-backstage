@@ -4,7 +4,7 @@ import { Entity } from '@backstage/catalog-model';
  * Version of the inventory text built here; part of each inventory
  * document's hash, so changing the format re-embeds only the inventory.
  */
-export const INVENTORY_FORMAT_VERSION = 1;
+export const INVENTORY_FORMAT_VERSION = 2;
 
 /** Id of the document with the counts of all kinds and types. */
 export const INVENTORY_OVERVIEW = 'overview';
@@ -31,8 +31,9 @@ const COUNT_ONLY_KINDS = new Set(['user']);
  */
 export type InventoryDoc = {
   /**
-   * Stable id: `<Kind>` or `<Kind>/<spec.type>` for a group, `overview` for
-   * the counts. Stored as `metadata.inventory` of its chunks.
+   * Stable id: `kind:<Kind>` or `kind:<Kind>/type:<type>` for a group,
+   * `overview` for the counts (the prefixes keep a kind named "overview"
+   * apart). Stored as `metadata.inventory` of its chunks.
    */
   id: string;
   /** What the header says the document is about. */
@@ -45,10 +46,12 @@ export type InventoryDoc = {
   separator: string;
 };
 
-/** spec.type on one line, '' when there is none. */
+/** spec.type on one line and in lower case, '' when there is none. */
 function typeOf(entity: Entity): string {
   const type = entity.spec?.type;
-  return typeof type === 'string' ? type.replace(/\s+/g, ' ').trim() : '';
+  return typeof type === 'string'
+    ? type.replace(/\s+/g, ' ').trim().toLowerCase()
+    : '';
 }
 
 /** `name`, or `namespace/name` outside the default namespace. */
@@ -67,7 +70,9 @@ const byText = (a: string, b: string) => a.localeCompare(b, 'en');
  * kind). Sorted, so the same catalog gives the same documents.
  */
 export function buildInventory(entities: Entity[]): InventoryDoc[] {
-  // kind -> type -> names; the first spelling of a kind wins.
+  // kind (lower case) -> type -> names. Kinds and types are matched
+  // case-insensitively; a kind is spelled as its first spelling in sort
+  // order, so the documents do not depend on the catalog order.
   const kinds = new Map<
     string,
     { kind: string; types: Map<string, string[]> }
@@ -77,8 +82,11 @@ export function buildInventory(entities: Entity[]): InventoryDoc[] {
     if (SKIPPED_KINDS.has(lower)) {
       continue;
     }
-    if (!kinds.has(lower)) {
+    const group = kinds.get(lower);
+    if (!group) {
       kinds.set(lower, { kind: entity.kind, types: new Map() });
+    } else if (entity.kind < group.kind) {
+      group.kind = entity.kind;
     }
     const { types } = kinds.get(lower)!;
     const type = typeOf(entity);
@@ -108,7 +116,7 @@ export function buildInventory(entities: Entity[]): InventoryDoc[] {
     for (const type of typeNames) {
       const names = types.get(type)!.sort(byText);
       docs.push({
-        id: type ? `${kind}/${type}` : kind,
+        id: type ? `kind:${kind}/type:${type}` : `kind:${kind}`,
         subject: type
           ? `${kind} entities of type ${type}`
           : `${kind} entities${perType.length ? ' without type' : ''}`,

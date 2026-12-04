@@ -430,13 +430,15 @@ const apiError = (status: number, code?: string) =>
 describe('runIndexing with the catalog inventory', () => {
   type Row = { content: string; metadata: Record<string, string> };
 
-  /** setup() plus a vector store that keeps the inventory chunks. */
+  /** setup() plus an inventory store that keeps the inventory chunks. */
   function inventorySetup() {
     const base = setup();
     let rows: Row[] = [];
-    const addDocuments = jest.fn(async (docs: Row[]) => {
-      rows.push(...docs);
+    const embed = jest.fn(async (texts: string[]) => texts.map(() => [0]));
+    const replace = jest.fn(async (id: string, docs: Row[]) => {
+      rows = [...rows.filter(r => r.metadata.inventory !== id), ...docs];
     });
+    // removeOldInventory deletes through the vector store
     const deleteDocuments = jest.fn(
       async ({ filter }: { filter: Record<string, string> }) => {
         rows = rows.filter(
@@ -444,10 +446,7 @@ describe('runIndexing with the catalog inventory', () => {
         );
       },
     );
-    Object.assign(base.deps.indexer.vectorStore, {
-      addDocuments,
-      deleteDocuments,
-    });
+    Object.assign(base.deps.indexer.vectorStore, { deleteDocuments });
     const listIndexed = base.deps.listIndexed;
     let day = 4;
     const deps: IndexingDeps = {
@@ -459,15 +458,17 @@ describe('runIndexing with the catalog inventory', () => {
           inventory: r.metadata.inventory,
         })),
       ],
-      inventory: { chunkSize: 1000 },
+      inventory: { chunkSize: 1000, embed, replace: replace as any },
       now: () => new Date(Date.UTC(2026, 11, day)),
     };
     return {
       ...base,
       deps,
-      addDocuments,
+      embed,
+      replace,
       deleteDocuments,
       rows: () => rows,
+      ids: () => rows.map(r => r.metadata.inventory),
       nextDay: () => {
         day += 1;
       },
@@ -477,15 +478,16 @@ describe('runIndexing with the catalog inventory', () => {
     };
   }
 
-  const addedIds = (addDocuments: jest.Mock) =>
-    addDocuments.mock.calls.map(([docs]) => docs[0].metadata.inventory);
+  const replacedIds = (replace: jest.Mock) =>
+    replace.mock.calls.map(([id]) => id);
+  const allIds = ['overview', 'kind:Component', 'kind:System'];
 
   it('embeds an overview and one document per kind, first', async () => {
-    const { deps, addDocuments, createEmbeddings, rows } = inventorySetup();
+    const { deps, embed, createEmbeddings, rows } = inventorySetup();
     const order: string[] = [];
-    addDocuments.mockImplementation(async (docs: Row[]) => {
+    embed.mockImplementation(async (texts: string[]) => {
       order.push('inventory');
-      rows().push(...docs);
+      return texts.map(() => [0]);
     });
     createEmbeddings.mockImplementation(async (source: string) => {
       order.push(source);
@@ -500,7 +502,6 @@ describe('runIndexing with the catalog inventory', () => {
       'catalog',
       'tech-docs',
     ]);
-    expect(addedIds(addDocuments)).toEqual(['overview', 'Component', 'System']);
     expect(result.inventory).toBe(3);
     expect(rows().map(r => r.content)).toEqual([
       'Catalog inventory overview, number of catalog entities per kind and type: 4 entities in total (inventory last changed 2026-12-04).\nComponent: 2\nSystem: 2',
@@ -516,40 +517,40 @@ describe('runIndexing with the catalog inventory', () => {
   });
 
   it('keeps the inventory, and embeds nothing, while it does not change', async () => {
-    const { deps, addDocuments, deleteDocuments, state, rows, nextDay } =
+    const { deps, embed, replace, deleteDocuments, state, ids, nextDay } =
       inventorySetup();
     await runIndexing(deps);
-    addDocuments.mockClear();
-    deleteDocuments.mockClear();
+    embed.mockClear();
+    replace.mockClear();
 
     nextDay(); // the date alone does not re-embed
     const result = await runIndexing(deps);
-    expect(addDocuments).not.toHaveBeenCalled();
+    expect(embed).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
     // not removed as orphans either
     expect(deleteDocuments).not.toHaveBeenCalledWith({
       filter: expect.objectContaining({ inventory: expect.anything() }),
     });
     expect(result.removed).toEqual(['tech-docs:component:default/gone']);
-    expect(rows()).toHaveLength(3);
+    expect(ids()).toEqual(allIds);
     expect(result.unchanged).toBe(5 + 3);
     expect([...state.hashes.keys()]).toEqual(
       expect.arrayContaining([
-        'inventory:overview',
-        'inventory:Component',
-        'inventory:System',
+        ...allIds.map(id => `inventory:${id}`),
+        'run:inventory-total',
       ]),
     );
   });
 
   it('re-embeds only the changed documents, dated on the change', async () => {
-    const { deps, addDocuments, setEntities, rows, nextDay } = inventorySetup();
+    const { deps, replace, setEntities, rows, nextDay } = inventorySetup();
     await runIndexing(deps);
-    addDocuments.mockClear();
+    replace.mockClear();
 
     nextDay();
     setEntities([...initialEntities(), entity('System', 'edge')]);
     await runIndexing(deps);
-    expect(addedIds(addDocuments)).toEqual(['overview', 'System']);
+    expect(replacedIds(replace)).toEqual(['overview', 'kind:System']);
     expect(rows().map(r => r.content.split('\n')[0])).toEqual([
       'Catalog inventory, count and complete list of Component entities: 2 in total (inventory last changed 2026-12-04).',
       'Catalog inventory overview, number of catalog entities per kind and type: 5 entities in total (inventory last changed 2026-12-05).',
@@ -558,98 +559,166 @@ describe('runIndexing with the catalog inventory', () => {
   });
 
   it('removes the document of a kind that is gone', async () => {
-    const { deps, deleteDocuments, setEntities, state, rows } =
-      inventorySetup();
+    const { deps, deleteDocuments, setEntities, state, ids } = inventorySetup();
     await runIndexing(deps);
 
-    setEntities(initialEntities().filter(e => e.kind !== 'System'));
+    setEntities([
+      ...initialEntities().filter(e => e.kind !== 'System'),
+      entity('API', 'x'),
+    ]);
     const result = await runIndexing(deps);
     expect(deleteDocuments).toHaveBeenCalledWith({
-      filter: { source: 'catalog', inventory: 'System' },
+      filter: { source: 'catalog', inventory: 'kind:System' },
     });
-    expect(result.removed).toContain('inventory:System');
-    expect(rows().map(r => r.metadata.inventory)).toEqual([
-      'Component',
-      'overview',
-    ]);
-    expect(state.hashes.has('inventory:System')).toBe(false);
+    expect(result.removed).toContain('inventory:kind:System');
+    expect(ids().sort()).toEqual(['kind:API', 'kind:Component', 'overview']);
+    expect(state.hashes.has('inventory:kind:System')).toBe(false);
+  });
+
+  it.each([
+    ['empty', []],
+    ['Locations only', [entity('Location', 'generated-1')]],
+  ])(
+    'keeps the stored inventory when the catalog is %s',
+    async (_, entities) => {
+      const { deps, embed, deleteDocuments, setEntities, state, ids } =
+        inventorySetup();
+      await runIndexing(deps);
+      embed.mockClear();
+
+      setEntities(entities);
+      const result = await runIndexing(deps);
+      expect(embed).not.toHaveBeenCalled();
+      expect(deleteDocuments).not.toHaveBeenCalledWith({
+        filter: expect.objectContaining({ inventory: expect.anything() }),
+      });
+      expect(result.removed).not.toContain('inventory:overview');
+      expect(ids()).toEqual(allIds);
+      expect(state.hashes.has('inventory:kind:System')).toBe(true);
+      expect(deps.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('keeping the stored inventory'),
+      );
+    },
+  );
+
+  it('keeps the inventory for one run when the count halves', async () => {
+    const { deps, replace, setEntities, state, ids, rows } = inventorySetup();
+    await runIndexing(deps); // 4 entities
+    replace.mockClear();
+
+    setEntities([entity('Component', 'flux')]); // 1 entity
+    const first = await runIndexing(deps);
+    expect(replace).not.toHaveBeenCalled();
+    expect(first.removed).not.toContain('inventory:kind:System');
+    expect(ids()).toEqual(allIds);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('dropped from 4 to 1'),
+    );
+
+    // the next run accepts the smaller catalog
+    const second = await runIndexing(deps);
+    expect(replacedIds(replace)).toEqual(['overview', 'kind:Component']);
+    expect(second.removed).toContain('inventory:kind:System');
+    expect(rows()[0].content).toContain(': 1 entities in total');
+    expect(state.hashes.get('run:inventory-total')).toBe('1');
+    expect(state.hashes.has('run:inventory-shrunk')).toBe(false);
+  });
+
+  it('accepts a count that drops by half or less', async () => {
+    const { deps, replace, setEntities } = inventorySetup();
+    await runIndexing(deps); // 4 entities
+    replace.mockClear();
+
+    setEntities(initialEntities().filter(e => e.kind !== 'System')); // 2
+    await runIndexing(deps);
+    expect(replacedIds(replace)).toEqual(['overview']);
   });
 
   it('re-embeds an inventory without embeddings despite a stored hash', async () => {
-    const { deps, addDocuments, clearInventory } = inventorySetup();
+    const { deps, replace, clearInventory } = inventorySetup();
     await runIndexing(deps);
-    addDocuments.mockClear();
+    replace.mockClear();
 
     clearInventory(); // e.g. TRUNCATE embeddings
     await runIndexing(deps);
-    expect(addedIds(addDocuments)).toEqual(['overview', 'Component', 'System']);
+    expect(replacedIds(replace)).toEqual(allIds);
   });
 
   it('re-embeds the inventory after a model change', async () => {
-    const { deps, addDocuments } = inventorySetup();
+    const { deps, replace } = inventorySetup();
     await runIndexing(deps);
-    addDocuments.mockClear();
+    replace.mockClear();
 
     await runIndexing({ ...deps, fingerprint: 'model-b' });
-    expect(addDocuments).toHaveBeenCalledTimes(3);
+    expect(replace).toHaveBeenCalledTimes(3);
   });
 
-  it('retries a failed document on the next run', async () => {
-    const { deps, addDocuments, state } = inventorySetup();
-    addDocuments.mockRejectedValueOnce(new Error('connection reset'));
-    const result = await runIndexing(deps);
-    expect(result.failed).toEqual(['inventory:overview']);
-    expect(result.inventory).toBe(2);
-    expect(state.hashes.has('inventory:overview')).toBe(false);
+  it.each([
+    ['failed', new Error('connection reset')],
+    ['rejected', apiError(422)],
+  ])(
+    'keeps the old chunks of a %s document and retries it',
+    async (outcome, error) => {
+      const { deps, embed, replace, setEntities, state, rows } =
+        inventorySetup();
+      await runIndexing(deps);
+      const before = rows().find(r => r.metadata.inventory === 'kind:System');
+      replace.mockClear();
 
-    addDocuments.mockClear();
+      setEntities([...initialEntities(), entity('System', 'edge')]);
+      embed.mockImplementation(async (texts: string[]) => {
+        if (texts[0].includes('System entities')) {
+          throw error;
+        }
+        return texts.map(() => [0]);
+      });
+      const result = await runIndexing(deps);
+      expect(result[outcome as 'failed' | 'rejected']).toEqual([
+        'inventory:kind:System',
+      ]);
+      expect(result).toMatchObject({ inventory: 1, catalog: 1, techDocs: 0 });
+      expect(rows().find(r => r.metadata.inventory === 'kind:System')).toBe(
+        before,
+      );
+      expect(state.hashes.has('inventory:kind:System')).toBe(false);
+
+      embed.mockImplementation(async (texts: string[]) => texts.map(() => [0]));
+      replace.mockClear();
+      await runIndexing(deps);
+      expect(replacedIds(replace)).toEqual(['kind:System']);
+    },
+  );
+
+  it('stops the run at a rate limit, keeping the old chunks', async () => {
+    const { deps, embed, createEmbeddings, ids } = inventorySetup();
     await runIndexing(deps);
-    expect(addedIds(addDocuments)).toEqual(['overview']);
-  });
+    createEmbeddings.mockClear();
 
-  it('stops the run at a rate limit', async () => {
-    const { deps, addDocuments, createEmbeddings } = inventorySetup();
-    addDocuments.mockRejectedValueOnce(apiError(429));
-    const result = await runIndexing(deps);
+    embed.mockRejectedValueOnce(apiError(429));
+    const result = await runIndexing({ ...deps, fingerprint: 'model-b' });
     expect(result.stopped).toBe('rate-limit');
-    expect(addDocuments).toHaveBeenCalledTimes(1);
     expect(createEmbeddings).not.toHaveBeenCalled();
-  });
-
-  it('counts a rejected document and goes on', async () => {
-    const { deps, addDocuments } = inventorySetup();
-    addDocuments.mockRejectedValueOnce(apiError(422));
-    const result = await runIndexing(deps);
-    expect(result.rejected).toEqual(['inventory:overview']);
-    expect(result).toMatchObject({ inventory: 2, catalog: 4, techDocs: 1 });
+    expect(ids()).toEqual(allIds);
   });
 
   it('embeds nothing and removes the stored inventory when switched off', async () => {
-    const { deps, addDocuments, state, rows } = inventorySetup();
+    const { deps, embed, state, rows } = inventorySetup();
     await runIndexing(deps);
-    addDocuments.mockClear();
+    embed.mockClear();
 
     const result = await runIndexing({ ...deps, inventory: undefined });
-    expect(addDocuments).not.toHaveBeenCalled();
+    expect(embed).not.toHaveBeenCalled();
     expect(result.inventory).toBe(0);
     expect(rows()).toEqual([]);
     expect(result.removed).toEqual([
       'tech-docs:component:default/gone',
-      'inventory:overview',
-      'inventory:Component',
-      'inventory:System',
+      ...allIds.map(id => `inventory:${id}`),
     ]);
     expect(
-      [...state.hashes.keys()].filter(k => k.startsWith('inventory:')),
+      [...state.hashes.keys()].filter(
+        k => k.startsWith('inventory:') || k.startsWith('run:inventory'),
+      ),
     ).toEqual([]);
-  });
-
-  it('is switched off by ragAi.indexing.inventory', () => {
-    expect(
-      readIndexingOptions(
-        new ConfigReader({ ragAi: { indexing: { inventory: false } } }),
-      ).inventory,
-    ).toBe(false);
   });
 });
 

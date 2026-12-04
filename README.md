@@ -345,14 +345,22 @@ are only counted in the overview, not listed (many, synced from the identity pro
 The prompt prefix (`ai.prompts.prefix`) points the model at these documents for
 counting and listing questions.
 
-The chunks are stored with `source: catalog` (so catalog questions retrieve them) and
-`metadata.inventory: <Kind>[/<type>]` or `overview` instead of an `entityRef`: they do
-not show up as "Related Entities", Roadie's delete-by-entity never touches them, and the
-orphan cleanup leaves them alone. A document is re-embedded (delete, then add) only
-when its content changes; the hash leaves out the date, which is the date of the last
-change. A typical change (one VM added) costs two requests: the overview and the VM
-list. The counts are as fresh as the last run (`RAG_INDEX_SCHEDULE`), not live; for
-the current state of a VM use the portal or `vm-info`.
+Kinds and types are grouped case-insensitively. The chunks are stored with
+`source: catalog` (so catalog questions retrieve them) and `metadata.inventory`
+(`overview`, `kind:<Kind>` or `kind:<Kind>/type:<type>`) instead of an `entityRef`: they
+do not show up as "Related Entities", Roadie's delete-by-entity never touches them, and
+the orphan cleanup leaves them alone. A document is re-embedded only when its content
+changes; the hash leaves out the date, which is the date of the last change. The new
+chunks are embedded first and then replace the old ones in one transaction, so a failed
+or rejected request keeps the old document (and retries it on the next run). A typical
+change (one VM added) costs two requests: the overview and the VM list.
+
+The stored inventory is kept when the catalog has nothing to count (empty, or only
+Locations, e.g. right after a catalog reset), and for one run when the count drops
+below half of the last embedded overview (logged as a warning); if the smaller count is
+still there on the next run, it is accepted. The counts are as fresh as the last run
+(`RAG_INDEX_SCHEDULE`), not live; for the current state of a VM use the portal or
+`vm-info`.
 
 Catalog entities are embedded in a reduced form (`augmenter.ts`, subclass of Roadie's
 `DefaultVectorAugmentationIndexer`): without `uid`/`etag`, the computed `relations` and

@@ -155,7 +155,31 @@ export default createBackendModule({
                 fingerprint: readIndexFingerprint(config),
                 catalogBatchSize: indexing.catalogBatchSize,
                 inventory: indexing.inventory
-                  ? { chunkSize: readInventoryChunkSize(config) }
+                  ? {
+                      chunkSize: readInventoryChunkSize(config),
+                      embed: texts =>
+                        augmentationIndexer.embeddings.embedDocuments(texts),
+                      // Same rows as Roadie's RoadiePgVectorStore.addVectors.
+                      replace: (id, docs, vectors) =>
+                        db.transaction(async tx => {
+                          await tx.raw(
+                            `DELETE FROM embeddings WHERE metadata::jsonb @> :filter`,
+                            {
+                              filter: JSON.stringify({
+                                source: 'catalog',
+                                inventory: id,
+                              }),
+                            },
+                          );
+                          await tx('embeddings').insert(
+                            docs.map((doc, i) => ({
+                              content: doc.content.replace(/\0/g, ''),
+                              vector: `[${vectors[i].join(',')}]`,
+                              metadata: doc.metadata,
+                            })),
+                          );
+                        }),
+                    }
                   : undefined,
               });
             },

@@ -268,7 +268,8 @@ ai:
       say so; do not make up components, URLs or commands. For how many or
       which entities of a kind or type exist, use the "Catalog inventory"
       documents: they count and list all of them, the other documents show
-      only a few. Documents:
+      only a few. A long list continues in other parts of the same inventory;
+      the total in its header is authoritative. Documents:
   embeddings:
     chunkSize: 1000
     chunkOverlap: 200

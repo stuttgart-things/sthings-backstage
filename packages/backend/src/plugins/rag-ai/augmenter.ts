@@ -106,6 +106,9 @@ export function embeddingEntity(entity: Entity): Entity {
  * the same `ai.embeddings` config.
  */
 export class SthingsAugmentationIndexer extends DefaultVectorAugmentationIndexer {
+  /** The embeddings client, also used for the catalog inventory (indexing.ts). */
+  readonly embeddings: OpenAIEmbeddings;
+
   constructor(options: {
     vectorStore: RoadieVectorStore;
     catalogApi: CatalogApi;
@@ -129,20 +132,22 @@ export class SthingsAugmentationIndexer extends DefaultVectorAugmentationIndexer
       modelName?: string;
       embeddingsDimensions?: number;
     };
+    const embeddings = new OpenAIEmbeddings({
+      configuration: { baseURL: openAi.openAiBaseUrl },
+      openAIApiKey: openAi.openAiApiKey,
+      batchSize: openAi.batchSize,
+      modelName: openAi.modelName || 'text-embedding-3-small',
+      dimensions: openAi.embeddingsDimensions,
+      // No retries for inputs the provider rejects (errors.ts).
+      onFailedAttempt: error => embeddingsFailedAttempt(error),
+    });
     super({
       ...deps,
       logger: deps.logger.child({ label: 'roadie-openai-embeddings' }),
       augmentationOptions,
-      embeddings: new OpenAIEmbeddings({
-        configuration: { baseURL: openAi.openAiBaseUrl },
-        openAIApiKey: openAi.openAiApiKey,
-        batchSize: openAi.batchSize,
-        modelName: openAi.modelName || 'text-embedding-3-small',
-        dimensions: openAi.embeddingsDimensions,
-        // No retries for inputs the provider rejects (errors.ts).
-        onFailedAttempt: error => embeddingsFailedAttempt(error),
-      }),
+      embeddings,
     });
+    this.embeddings = embeddings;
   }
 
   protected async constructCatalogEmbeddingDocuments(

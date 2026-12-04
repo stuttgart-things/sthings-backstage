@@ -5,6 +5,7 @@ import { Config } from '@backstage/config';
 import { Entity, stringifyEntityRef } from '@backstage/catalog-model';
 import {
   AugmentationIndexer,
+  EmbeddingDoc,
   EmbeddingsSource,
   EntityFilterShape,
 } from '@roadiehq/rag-ai-node';
@@ -13,6 +14,8 @@ import { classifyError, describeError, errorText } from './errors';
 import {
   buildInventory,
   DEFAULT_INVENTORY_CHUNK_SIZE,
+  INVENTORY_OVERVIEW,
+  InventoryDoc,
   inventoryChunks,
   inventoryHashContent,
 } from './inventory';
@@ -28,6 +31,10 @@ export const DEFAULT_CATALOG_BATCH_SIZE = 50;
 const SUMMARY_REFS = 10;
 /** State key remembering that the last run was stopped by a rate limit. */
 const RATE_LIMITED_KEY = 'run:rate-limited';
+/** State key: entities counted by the last embedded inventory overview. */
+const INVENTORY_TOTAL_KEY = 'run:inventory-total';
+/** State key: the last run kept the inventory because the catalog shrank. */
+const INVENTORY_SHRUNK_KEY = 'run:inventory-shrunk';
 
 const TECHDOCS_REF_ANNOTATION = 'backstage.io/techdocs-ref';
 
@@ -137,12 +144,29 @@ export type IndexingDeps = {
   /** Catalog entities per createEmbeddings call, see readIndexingOptions. */
   catalogBatchSize?: number;
   /**
-   * Embeds the catalog inventory (inventory.ts) with chunks of `chunkSize`
-   * characters; unset: no inventory, stored inventory chunks are removed.
+   * Embeds the catalog inventory (inventory.ts); unset: no inventory, stored
+   * inventory chunks are removed.
    */
-  inventory?: { chunkSize: number };
+  inventory?: InventoryStore;
   /** Clock for the inventory date, for tests. */
   now?: () => Date;
+};
+
+/** Where the inventory goes; module.ts wires the embeddings and database. */
+export type InventoryStore = {
+  /** Characters of names per chunk, see readInventoryChunkSize. */
+  chunkSize: number;
+  /** Embeds the texts (one request per embeddings batch). */
+  embed: (texts: string[]) => Promise<number[][]>;
+  /**
+   * Replaces the stored chunks of an inventory document with these, in one
+   * transaction.
+   */
+  replace: (
+    id: string,
+    docs: EmbeddingDoc[],
+    vectors: number[][],
+  ) => Promise<void>;
 };
 
 export type IndexedEmbedding = {
@@ -205,10 +229,15 @@ type Changed = { entity: Entity; ref: string; hash: string };
  *
  * The catalog inventory (inventory.ts, when `inventory` is set) goes first,
  * one document at a time: a few cheap requests that answer counting and
- * listing questions. Its chunks have no entityRef but `metadata.inventory`,
- * so Roadie's delete-by-entity and the orphan cleanup do not touch them;
- * documents no longer built (a type gone, or the inventory switched off) are
- * removed at the end.
+ * listing questions. A document is embedded before its old chunks are
+ * replaced, so a failed request keeps the old ones. Its chunks have no
+ * entityRef but `metadata.inventory`, so Roadie's delete-by-entity and the
+ * orphan cleanup do not touch them; documents no longer built (a type gone,
+ * or the inventory switched off) are removed at the end. The stored
+ * inventory is kept when the catalog has nothing to count (e.g. only
+ * Locations right after a catalog reset), and for one run when the count
+ * drops below half of the last one: a real shrink is accepted by the run
+ * after.
  *
  * The run ends early at a rate limit (429), and when rejections look
  * systematic: more than max(3, min(10, catalogBatchSize)) rejected entities
@@ -268,7 +297,11 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   const withDocs = entities.filter(
     e => e.metadata.annotations?.[TECHDOCS_REF_ANNOTATION],
   );
-  const inventory = deps.inventory ? buildInventory(entities) : [];
+  let inventory = deps.inventory ? buildInventory(entities) : [];
+  const keepInventory = await keepStoredInventory(deps, hashes, inventory);
+  if (keepInventory) {
+    inventory = [];
+  }
   // State keys of this run; all others belong to entities gone from the
   // catalog (or to an older key format) and are dropped at the end.
   const seen = new Set<string>([
@@ -276,6 +309,10 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
     ...entities.map(e => `catalog:${stringifyEntityRef(e)}`),
     ...withDocs.map(e => `tech-docs:${stringifyEntityRef(e)}`),
     ...inventory.map(doc => `inventory:${doc.id}`),
+    ...(deps.inventory ? [INVENTORY_TOTAL_KEY, INVENTORY_SHRUNK_KEY] : []),
+    ...(keepInventory
+      ? [...hashes.keys()].filter(k => k.startsWith('inventory:'))
+      : []),
   ]);
 
   /**
@@ -299,10 +336,14 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
     }
   };
 
-  // Inventory: one document at a time, delete-then-add like Roadie.
+  // Inventory: one document at a time; embedded first, so that a failed
+  // request keeps the old chunks.
   const indexInventory = async () => {
+    const store = deps.inventory;
+    if (!store) {
+      return;
+    }
     const changedOn = (deps.now?.() ?? new Date()).toISOString().slice(0, 10);
-    const chunkSize = deps.inventory?.chunkSize ?? DEFAULT_INVENTORY_CHUNK_SIZE;
     for (const doc of inventory) {
       const key = `inventory:${doc.id}`;
       const hash = hashOf(inventoryHashContent(doc));
@@ -314,11 +355,14 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
         continue;
       }
       try {
-        await deps.indexer.vectorStore.deleteDocuments({
-          filter: { source: 'catalog', inventory: doc.id },
-        });
-        const chunks = inventoryChunks(doc, changedOn, chunkSize);
-        await deps.indexer.vectorStore.addDocuments(
+        const chunks = inventoryChunks(
+          doc,
+          changedOn,
+          store.chunkSize || DEFAULT_INVENTORY_CHUNK_SIZE,
+        );
+        const vectors = await store.embed(chunks);
+        await store.replace(
+          doc.id,
           chunks.map((content, i) => ({
             content,
             metadata: {
@@ -327,9 +371,13 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
               splitId: i.toString(),
             },
           })),
+          vectors,
         );
         result.inventory += chunks.length;
         await deps.state.save(key, hash);
+        if (doc.id === INVENTORY_OVERVIEW) {
+          await deps.state.save(INVENTORY_TOTAL_KEY, String(doc.total));
+        }
       } catch (error) {
         await failure(key, `inventory ${doc.id}`, error);
       }
@@ -481,11 +529,13 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   } else {
     result.removed = [
       ...(await removeOrphans(deps, indexed, entities)),
-      ...(await removeOldInventory(
-        deps,
-        indexed,
-        new Set(inventory.map(doc => doc.id)),
-      )),
+      ...(keepInventory
+        ? []
+        : await removeOldInventory(
+            deps,
+            indexed,
+            new Set(inventory.map(doc => doc.id)),
+          )),
     ];
     for (const key of hashes.keys()) {
       if (!seen.has(key)) {
@@ -505,7 +555,7 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
       `unchanged ${result.unchanged}, skipped ${result.skipped.length}, ` +
       `rejected ${result.rejected.length}${listRefs(result.rejected)}, ` +
       `failed ${result.failed.length}, ` +
-      `removed ${result.removed.length} entities (or inventory documents) no longer in the catalog`,
+      `removed ${result.removed.length} (entities gone from the catalog, outdated inventory documents)`,
   );
   return result;
 }
@@ -578,6 +628,43 @@ async function removeOrphans(
     removed.push(key);
   }
   return removed;
+}
+
+/**
+ * Whether to keep the stored inventory instead of the one just built: when
+ * the catalog has nothing to count, or (once) when the count dropped below
+ * half of the last embedded overview, which more likely means a catalog
+ * problem than a catalog that shrank that much.
+ */
+async function keepStoredInventory(
+  deps: IndexingDeps,
+  hashes: Map<string, string>,
+  built: InventoryDoc[],
+): Promise<boolean> {
+  if (!deps.inventory) {
+    return false;
+  }
+  if (built.length === 0) {
+    deps.logger.warn(
+      'RAG-AI indexing: no catalog entities to count, keeping the stored inventory',
+    );
+    return true;
+  }
+  const total = built.find(doc => doc.id === INVENTORY_OVERVIEW)?.total ?? 0;
+  const previous = Number(hashes.get(INVENTORY_TOTAL_KEY));
+  if (previous > 0 && total < previous / 2) {
+    if (!hashes.has(INVENTORY_SHRUNK_KEY)) {
+      deps.logger.warn(
+        `RAG-AI indexing: catalog count dropped from ${previous} to ${total}, keeping the stored inventory this run; the next run accepts it if it stays`,
+      );
+      await deps.state.save(INVENTORY_SHRUNK_KEY, String(total));
+      return true;
+    }
+  }
+  if (hashes.has(INVENTORY_SHRUNK_KEY)) {
+    await deps.state.remove(INVENTORY_SHRUNK_KEY);
+  }
+  return false;
 }
 
 /**
