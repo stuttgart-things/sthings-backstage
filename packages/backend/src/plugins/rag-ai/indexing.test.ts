@@ -12,6 +12,7 @@ import {
   runIndexing,
   catalogFilter,
 } from './indexing';
+import { CHUNK_FORMAT_VERSION } from './augmenter';
 
 describe('readIndexingOptions', () => {
   it('is on daily at 03:00 by default', () => {
@@ -60,6 +61,22 @@ describe('readIndexFingerprint', () => {
         new ConfigReader({ ai: { embeddings: { openai: { modelName } } } }),
       );
     expect(fingerprint('a')).not.toEqual(fingerprint('b'));
+  });
+
+  it('includes the chunk format version', () => {
+    const config = new ConfigReader({
+      ai: {
+        embeddings: {
+          chunkSize: 1000,
+          chunkOverlap: 200,
+          openai: { modelName: 'm' },
+        },
+      },
+    });
+    expect(CHUNK_FORMAT_VERSION).toBe(2);
+    expect(readIndexFingerprint(config)).toBe(
+      JSON.stringify(['chunks-v2', 'm', 1000, 200]),
+    );
   });
 });
 
@@ -292,6 +309,34 @@ describe('runIndexing', () => {
 
     await runIndexing({ ...deps, fingerprint: 'model-b' });
     expect(createEmbeddings).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-indexes everything once after a chunk format change', async () => {
+    const config = new ConfigReader({
+      ai: {
+        embeddings: {
+          chunkSize: 1000,
+          chunkOverlap: 200,
+          openai: { modelName: 'm' },
+        },
+      },
+    });
+    const { deps, createEmbeddings } = setup();
+    // Hashes stored before chunk format versions existed.
+    await runIndexing({
+      ...deps,
+      fingerprint: JSON.stringify(['m', 1000, 200]),
+    });
+    createEmbeddings.mockClear();
+
+    const current = { ...deps, fingerprint: readIndexFingerprint(config) };
+    const first = await runIndexing(current);
+    expect(first).toMatchObject({ catalog: 4, techDocs: 1, unchanged: 0 });
+
+    createEmbeddings.mockClear();
+    const second = await runIndexing(current);
+    expect(createEmbeddings).not.toHaveBeenCalled();
+    expect(second.unchanged).toBe(5);
   });
 
   it('re-indexes entities without embeddings despite a stored hash', async () => {

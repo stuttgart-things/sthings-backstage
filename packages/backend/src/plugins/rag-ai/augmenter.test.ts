@@ -2,7 +2,11 @@ import { LoggerService } from '@backstage/backend-plugin-api';
 import { Entity } from '@backstage/catalog-model';
 import { ConfigReader } from '@backstage/config';
 import { EmbeddingDoc, RoadieVectorStore } from '@roadiehq/rag-ai-node';
-import { embeddingEntity, SthingsAugmentationIndexer } from './augmenter';
+import {
+  embeddingEntity,
+  entityHeader,
+  SthingsAugmentationIndexer,
+} from './augmenter';
 
 const vm: Entity = {
   apiVersion: 'backstage.io/v1alpha1',
@@ -65,26 +69,52 @@ describe('embeddingEntity', () => {
   });
 });
 
+describe('entityHeader', () => {
+  it('names ref, kind, type and title', () => {
+    expect(
+      entityHeader({
+        ...vm,
+        metadata: { ...vm.metadata, title: 'Sandbox VM' },
+      }),
+    ).toBe(
+      'Entity: resource:default/sbx-labul-proxmox-vm (kind Resource, type vm, title Sandbox VM)',
+    );
+  });
+
+  it('leaves out a missing type and a title equal to the name', () => {
+    expect(
+      entityHeader({
+        apiVersion: 'backstage.io/v1alpha1',
+        kind: 'Group',
+        metadata: { name: 'team-a', namespace: 'ops', title: 'team-a' },
+      }),
+    ).toBe('Entity: group:ops/team-a (kind Group)');
+  });
+});
+
+const newIndexer = (chunkSize: number, chunkOverlap = 0) =>
+  new SthingsAugmentationIndexer({
+    vectorStore: {
+      connectEmbeddings: jest.fn(),
+    } as unknown as RoadieVectorStore,
+    catalogApi: {} as any,
+    logger: { child: () => ({}) } as unknown as LoggerService,
+    auth: {} as any,
+    discovery: {} as any,
+    config: new ConfigReader({
+      ai: {
+        embeddings: {
+          chunkSize,
+          chunkOverlap,
+          openai: { openAiApiKey: 'k', modelName: 'm', batchSize: 128 },
+        },
+      },
+    }),
+  });
+
 describe('SthingsAugmentationIndexer', () => {
   it('embeds the reduced entity in chunks of the configured size', async () => {
-    const indexer = new SthingsAugmentationIndexer({
-      vectorStore: {
-        connectEmbeddings: jest.fn(),
-      } as unknown as RoadieVectorStore,
-      catalogApi: {} as any,
-      logger: { child: () => ({}) } as unknown as LoggerService,
-      auth: {} as any,
-      discovery: {} as any,
-      config: new ConfigReader({
-        ai: {
-          embeddings: {
-            chunkSize: 1000,
-            chunkOverlap: 0,
-            openai: { openAiApiKey: 'k', modelName: 'm', batchSize: 128 },
-          },
-        },
-      }),
-    });
+    const indexer = newIndexer(1000);
 
     const docs: EmbeddingDoc[] = await (
       indexer as any
@@ -104,7 +134,69 @@ describe('SthingsAugmentationIndexer', () => {
         kind: 'Template',
       },
     ]);
-    expect(docs[0].content).toBe(JSON.stringify(embeddingEntity(vm)));
+    expect(docs[0].content).toBe(
+      `${entityHeader(vm)}\n${JSON.stringify(embeddingEntity(vm))}`,
+    );
     expect(docs[1].content).not.toContain('publish:github:pull-request');
+  });
+
+  it('starts every chunk of a split entity with its identity', async () => {
+    const big: Entity = {
+      ...vm,
+      metadata: {
+        ...vm.metadata,
+        title: 'Sandbox VM',
+        description: 'x '.repeat(400),
+      },
+    };
+    const docs: EmbeddingDoc[] = await (
+      newIndexer(200, 20) as any
+    ).constructCatalogEmbeddingDocuments([big, template], 'catalog');
+
+    const vmDocs = docs.filter(
+      d => d.metadata.entityRef === 'resource:default/sbx-labul-proxmox-vm',
+    );
+    expect(vmDocs.length).toBeGreaterThan(2);
+    for (const doc of vmDocs) {
+      expect(doc.content.split('\n')[0]).toBe(
+        'Entity: resource:default/sbx-labul-proxmox-vm (kind Resource, type vm, title Sandbox VM)',
+      );
+    }
+    // Later chunks would not name the VM without the header.
+    expect(vmDocs[vmDocs.length - 1].content.split('\n')[1]).not.toContain(
+      'sbx-labul-proxmox-vm',
+    );
+    for (const doc of docs.filter(d => d.metadata.kind === 'Template')) {
+      expect(doc.content).toMatch(
+        /^Entity: template:default\/request-vm \(kind Template, type vm\)\n/,
+      );
+    }
+  });
+
+  it('starts every TechDocs chunk with entity ref and page', async () => {
+    const docs: EmbeddingDoc[] = await (
+      newIndexer(100, 0) as any
+    ).constructTechDocsEmbeddingDocuments(
+      [
+        {
+          text: 'word '.repeat(100),
+          entity: template,
+          title: 'Usage',
+          location: 'guide/#usage',
+        },
+      ],
+      'tech-docs',
+    );
+
+    expect(docs.length).toBeGreaterThan(2);
+    for (const doc of docs) {
+      expect(doc.content.split('\n')[0]).toBe(
+        'TechDocs of template:default/request-vm, page guide/#usage (Usage)',
+      );
+      expect(doc.metadata).toMatchObject({
+        entityRef: 'template:default/request-vm',
+        location: 'guide/#usage',
+      });
+    }
   });
 });
