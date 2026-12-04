@@ -1,0 +1,696 @@
+import { ReactNode } from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { MockConfigApi, TestApiProvider } from '@backstage/test-utils';
+import { ApiHolder, configApiRef } from '@backstage/core-plugin-api';
+import {
+  SecretsContextProvider,
+  useTemplateSecrets,
+} from '@backstage/plugin-scaffolder-react';
+import { oidcAuthApiRef } from '../../apis';
+import { machineryOrderApiRef, MachineryOrderApi } from './api';
+import { CatalogTemplate, TemplateParameter, Values } from './effectiveSchema';
+import { toMachineryOrderError } from './errors';
+import {
+  evaluateOrder,
+  MachineryOrderParameters,
+  machineryOrderParametersValidation,
+  narrowToAllowed,
+  orderInput,
+  ORDER_TOKEN_SECRET,
+} from './MachineryOrderParameters';
+
+function template(
+  name: string,
+  parameters: TemplateParameter[],
+): CatalogTemplate {
+  return {
+    metadata: { name },
+    spec: { type: 'claim', source: 'oci://example', parameters },
+    managementClusters: [{ name: 'mc-a', ready: true }],
+  };
+}
+
+/** A template with use cases, as the VM templates have them. */
+const VM_PARAMS: TemplateParameter[] = [
+  {
+    name: 'use_case',
+    title: 'Use case',
+    type: 'string',
+    enum: ['plain', 'dev', 'runner'],
+    default: 'plain',
+  },
+  {
+    name: 'size',
+    title: 'Size',
+    type: 'string',
+    enum: ['small', 'medium', 'large', 'xlarge'],
+    default: 'small',
+    enumWhen: {
+      use_case: { dev: ['large', 'xlarge'], runner: ['large', 'xlarge'] },
+    },
+  },
+  {
+    name: 'dev_user',
+    title: 'Developer user',
+    type: 'string',
+    required: true,
+    showWhen: { use_case: ['dev'] },
+  },
+  {
+    name: 'name',
+    title: 'Name',
+    type: 'string',
+    required: true,
+    pattern: '^[a-z][a-z0-9-]*$',
+    profilePattern: '^team-',
+    minLength: 8,
+    maxLength: 20,
+  },
+  {
+    name: 'lab',
+    title: 'Lab',
+    type: 'string',
+    default: 'lab-a',
+    hidden: true,
+    fixed: true,
+  },
+];
+const VM = template('vm', VM_PARAMS);
+const DB = template('db', [
+  { name: 'engine', title: 'Engine', type: 'string', default: 'pg' },
+]);
+
+function api(overrides: Partial<MachineryOrderApi> = {}) {
+  return {
+    listTemplates: jest.fn(),
+    getTemplate: jest.fn(async (name: string) => (name === 'vm' ? VM : DB)),
+    listManagementClusters: jest.fn(),
+    getOrder: jest.fn(),
+    ...overrides,
+  };
+}
+
+let secrets: Record<string, string> = {};
+function SecretsProbe() {
+  secrets = useTemplateSecrets().secrets;
+  return null;
+}
+
+interface Setup {
+  projectId?: string;
+  token?: jest.Mock;
+  orderApi?: ReturnType<typeof api>;
+  props?: Record<string, unknown>;
+}
+
+function renderField(setup: Setup = {}) {
+  const getAccessToken = setup.token ?? jest.fn(async () => 'token-1');
+  const orderApi = setup.orderApi ?? api();
+  const config = new MockConfigApi(
+    'projectId' in setup && setup.projectId === undefined
+      ? {}
+      : { machineryOrder: { zitadelProjectId: setup.projectId ?? '123' } },
+  );
+  // Like the form: formData follows onChange.
+  let value: unknown = (setup.props as any)?.formData;
+  const props: Record<string, unknown> = {
+    idSchema: { $id: 'root_params' },
+    schema: {},
+    uiSchema: {},
+    rawErrors: [],
+    formContext: { formData: { template: 'vm' } },
+    ...setup.props,
+  };
+  const onChange = jest.fn((v: unknown) => {
+    value = v;
+  });
+  const tree = (p: Record<string, unknown>): ReactNode => (
+    <TestApiProvider
+      apis={[
+        [configApiRef, config],
+        [oidcAuthApiRef, { getAccessToken } as any],
+        [machineryOrderApiRef, orderApi],
+      ]}
+    >
+      <SecretsContextProvider>
+        <MachineryOrderParameters
+          {...(p as any)}
+          formData={value}
+          onChange={onChange}
+        />
+        <SecretsProbe />
+      </SecretsContextProvider>
+    </TestApiProvider>
+  );
+  const view = render(<>{tree(props)}</>);
+  let current = props;
+  const update = (more: Record<string, unknown>) => {
+    current = { ...current, ...more };
+    view.rerender(<>{tree(current)}</>);
+  };
+  const lastValue = () => value as Values | undefined;
+  return { ...view, update, onChange, orderApi, getAccessToken, lastValue };
+}
+
+const settle = () => act(() => new Promise(r => setTimeout(r, 50)));
+
+/** Waits for the inputs of the loaded template. */
+const loaded = (label: RegExp | string = /Name/) =>
+  screen.findByRole('textbox', { name: label });
+
+/** The options of a select, by its label. */
+function optionsOf(label: RegExp): string[] {
+  fireEvent.mouseDown(screen.getByRole('button', { name: label }));
+  const list = screen.getByRole('listbox');
+  const names = within(list)
+    .getAllByRole('option')
+    .map(o => o.textContent ?? '');
+  fireEvent.keyDown(list, { key: 'Escape' });
+  return names;
+}
+
+function pick(label: RegExp, option: string) {
+  fireEvent.mouseDown(screen.getByRole('button', { name: label }));
+  fireEvent.click(
+    within(screen.getByRole('listbox')).getByRole('option', { name: option }),
+  );
+}
+
+describe('narrowToAllowed', () => {
+  it.each<[string, Values, Values]>([
+    [
+      'keeps an allowed value',
+      { use_case: 'dev', size: 'large' },
+      { use_case: 'dev', size: 'large' },
+    ],
+    [
+      'replaces a value no longer allowed',
+      { use_case: 'dev', size: 'small' },
+      { use_case: 'dev', size: 'large' },
+    ],
+    [
+      'replaces a default no longer allowed',
+      { use_case: 'runner' },
+      { use_case: 'runner', size: 'large' },
+    ],
+    [
+      'leaves an unset value without default alone',
+      { use_case: 'plain' },
+      { use_case: 'plain' },
+    ],
+  ])('%s', (_, input, want) => {
+    expect(narrowToAllowed(VM_PARAMS, input)).toEqual(want);
+  });
+
+  it('keeps the allowed items of a list', () => {
+    const params: TemplateParameter[] = [
+      { name: 'tier', enum: ['a', 'b'], default: 'a' },
+      {
+        name: 'zones',
+        type: 'array',
+        multiselect: true,
+        enum: ['z1', 'z2', 'z3'],
+        enumWhen: { tier: { b: ['z2', 'z3'] } },
+      },
+    ];
+    expect(narrowToAllowed(params, { tier: 'b', zones: ['z1', 'z2'] })).toEqual(
+      { tier: 'b', zones: ['z2'] },
+    );
+  });
+
+  it('leaves fixed and hidden parameters alone', () => {
+    const params: TemplateParameter[] = [
+      { name: 'a', enum: ['x'], default: 'y', fixed: true, hidden: true },
+      { name: 'b', enum: ['x'], default: 'y', hidden: true },
+    ];
+    expect(narrowToAllowed(params, {})).toEqual({});
+  });
+});
+
+describe('evaluateOrder', () => {
+  const ID: TemplateParameter[] = [
+    { name: 'requester', identity: 'user', required: true },
+    { name: 'owner', identity: 'owner', required: true },
+    { name: 'disks', type: 'number' },
+  ];
+
+  it.each<[string, Values, Record<string, string>]>([
+    ['identity parameters are never missing', {}, {}],
+    ['a number takes numbers', { disks: 2 }, {}],
+    ['a number refuses text', { disks: 'two' }, { disks: 'must be a number' }],
+  ])('%s', (_, input, errors) => {
+    expect(evaluateOrder(ID, input).errors).toEqual(errors);
+  });
+
+  it('leaves out the value of a parameter set from the login', () => {
+    expect(orderInput(ID, { requester: 'someone', owner: 'g' })).toEqual({
+      owner: 'g',
+    });
+    expect(evaluateOrder(ID, { requester: 'someone' }).values).toEqual({});
+  });
+});
+
+describe('MachineryOrderParameters: rendering per schema', () => {
+  it.each<[string, TemplateParameter, (el: HTMLElement | null) => void]>([
+    [
+      'a string as a text input',
+      { name: 'host', title: 'Host', type: 'string' },
+      () => expect(screen.getByRole('textbox', { name: 'Host' })).toBeEnabled(),
+    ],
+    [
+      'an enum as a select',
+      { name: 'os', title: 'OS', enum: ['u', 'r'], default: 'u' },
+      () => expect(optionsOf(/OS/)).toEqual(['Not set', 'u', 'r']),
+    ],
+    [
+      'a required enum without "Not set", with Random',
+      {
+        name: 'os',
+        title: 'OS',
+        enum: ['u', 'r'],
+        required: true,
+        allowRandom: true,
+      },
+      () => expect(optionsOf(/OS/)).toEqual(['u', 'r', 'Random']),
+    ],
+    [
+      'a boolean as a checkbox',
+      { name: 'ssh', title: 'SSH', type: 'boolean', default: 'true' },
+      () => expect(screen.getByRole('checkbox', { name: 'SSH' })).toBeChecked(),
+    ],
+    [
+      'a fixed parameter read-only with its value',
+      {
+        name: 'lab',
+        title: 'Lab',
+        default: 'lab-a',
+        fixed: true,
+        hidden: true,
+      },
+      () => {
+        const input = screen.getByRole('textbox', { name: 'Lab' });
+        expect(input).toBeDisabled();
+        expect(input).toHaveValue('lab-a');
+        expect(screen.getByText('Set by your role.')).toBeInTheDocument();
+      },
+    ],
+    [
+      'a parameter set from the login read-only',
+      { name: 'requester', title: 'Requester', identity: 'user' },
+      () => {
+        expect(
+          screen.getByRole('textbox', { name: 'Requester' }),
+        ).toBeDisabled();
+        expect(screen.getByText('Set from your sign-in.')).toBeInTheDocument();
+      },
+    ],
+    [
+      'an owner as a select of the allowed owners',
+      {
+        name: 'owner',
+        title: 'Owner',
+        identity: 'owner',
+        allowedOwners: ['user:default/me', 'group:default/team'],
+      },
+      () =>
+        expect(optionsOf(/Owner/)).toEqual([
+          'Yourself',
+          'user:default/me',
+          'group:default/team',
+        ]),
+    ],
+    [
+      'a number as a number input',
+      { name: 'disks', title: 'Disks', type: 'number', default: 2 },
+      () =>
+        expect(screen.getByRole('spinbutton', { name: 'Disks' })).toHaveValue(
+          2,
+        ),
+    ],
+  ])('renders %s', async (_, param, check) => {
+    const one = template('one', [param]);
+    renderField({ orderApi: api({ getTemplate: jest.fn(async () => one) }) });
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Loading parameters...'),
+      ).not.toBeInTheDocument(),
+    );
+    check(null);
+  });
+
+  it('shows a hidden parameter not at all, and says when nothing is left', async () => {
+    const one = template('one', [{ name: 'x', default: 'y', hidden: true }]);
+    const { lastValue } = renderField({
+      orderApi: api({ getTemplate: jest.fn(async () => one) }),
+    });
+    expect(
+      await screen.findByText('This template has no parameters to fill in.'),
+    ).toBeInTheDocument();
+    expect(lastValue()).toEqual({});
+  });
+
+  it('sends the fixed value, whatever the form held', async () => {
+    const { lastValue } = renderField({
+      props: { formData: { lab: 'lab-b', name: 'team-abcdef' } },
+    });
+    await loaded();
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ lab: 'lab-a', name: 'team-abcdef' }),
+    );
+  });
+});
+
+describe('MachineryOrderParameters: conditions', () => {
+  it('hides a parameter until its showWhen matches, and drops it again', async () => {
+    const { lastValue } = renderField();
+    await loaded();
+    expect(
+      screen.queryByRole('textbox', { name: /Developer user/ }),
+    ).not.toBeInTheDocument();
+    pick(/Use case/, 'dev');
+    const dev = await screen.findByRole('textbox', { name: /Developer user/ });
+    fireEvent.change(dev, { target: { value: 'me' } });
+    expect(lastValue()).toMatchObject({ use_case: 'dev', dev_user: 'me' });
+    pick(/Use case/, 'plain');
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('textbox', { name: /Developer user/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(lastValue()).not.toHaveProperty('dev_user');
+    // The value entered is remembered while the field is shown.
+    pick(/Use case/, 'dev');
+    expect(
+      await screen.findByRole('textbox', { name: /Developer user/ }),
+    ).toHaveValue('me');
+  });
+
+  it('narrows an enum by enumWhen and picks the first allowed value', async () => {
+    const { lastValue } = renderField();
+    await loaded();
+    expect(optionsOf(/Size/)).toEqual([
+      'Not set',
+      'small',
+      'medium',
+      'large',
+      'xlarge',
+    ]);
+    pick(/Use case/, 'runner');
+    await waitFor(() => expect(lastValue()).toMatchObject({ size: 'large' }));
+    expect(optionsOf(/Size/)).toEqual(['Not set', 'large', 'xlarge']);
+  });
+
+  it('narrows a value given with the form on load', async () => {
+    const { lastValue } = renderField({
+      props: { formData: { use_case: 'dev', size: 'small' } },
+    });
+    await loaded();
+    await waitFor(() =>
+      expect(lastValue()).toMatchObject({ use_case: 'dev', size: 'large' }),
+    );
+  });
+});
+
+describe('MachineryOrderParameters: errors on the inputs', () => {
+  it.each([
+    ['Team-abcdef', 'Does not match ^[a-z][a-z0-9-]*$'],
+    ['abcdefgh', 'Does not match ^team-'],
+    ['team-ab', 'Needs at least 8 characters'],
+    ['team-abcdefghijklmnopq', 'Allows at most 20 characters'],
+  ])('shows the error of %j', async (text, message) => {
+    renderField();
+    fireEvent.change(await loaded(), { target: { value: text } });
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it('shows no error for a valid value', async () => {
+    renderField();
+    fireEvent.change(await loaded(), { target: { value: 'team-abcdef' } });
+    await settle();
+    expect(
+      screen.queryByText(/Does not match|characters/),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows required only once touched or after the step was refused', async () => {
+    const { update } = renderField();
+    await loaded();
+    expect(screen.queryByText('Is required')).not.toBeInTheDocument();
+    update({ rawErrors: ['Name: is required'] });
+    expect(await screen.findByText('Is required')).toBeInTheDocument();
+  });
+});
+
+describe('MachineryOrderParameters: states', () => {
+  it('waits for a template', async () => {
+    const { orderApi } = renderField({
+      props: { formContext: { formData: {} } },
+    });
+    expect(
+      await screen.findByText('Select a template first.'),
+    ).toBeInTheDocument();
+    expect(orderApi.getTemplate).not.toHaveBeenCalled();
+  });
+
+  it('reads the template from the field named in ui:options', async () => {
+    const { orderApi } = renderField({
+      props: {
+        formContext: { formData: { catalogTemplate: 'db' } },
+        uiSchema: { 'ui:options': { templateField: 'catalogTemplate' } },
+      },
+    });
+    expect(
+      await screen.findByRole('textbox', { name: 'Engine' }),
+    ).toBeInTheDocument();
+    expect(orderApi.getTemplate).toHaveBeenCalledWith('db', 'token-1');
+  });
+
+  it.each<[string, Setup, string, boolean]>([
+    [
+      'ordering not configured',
+      { projectId: undefined },
+      'Ordering is not configured in this instance.',
+      false,
+    ],
+    [
+      'a 503 of the identity service',
+      {
+        orderApi: api({
+          getTemplate: jest.fn(async () => {
+            throw toMachineryOrderError(503, { error: 'issuer unreachable' });
+          }),
+        }),
+      },
+      'The identity service is unavailable. Try again later.',
+      true,
+    ],
+    [
+      'a 503 of Backstage (order service not configured)',
+      {
+        orderApi: api({
+          getTemplate: jest.fn(async () => {
+            throw toMachineryOrderError(503, {
+              error:
+                'the order service is not configured (machineryOrder.baseUrl)',
+            });
+          }),
+        }),
+      },
+      'Ordering is not configured in this instance.',
+      false,
+    ],
+    [
+      'a 501 (no catalog)',
+      {
+        orderApi: api({
+          getTemplate: jest.fn(async () => {
+            throw toMachineryOrderError(501, { error: 'no catalog' });
+          }),
+        }),
+      },
+      'Ordering from the catalog is not configured in the order service.',
+      false,
+    ],
+    [
+      'a 502',
+      {
+        orderApi: api({
+          getTemplate: jest.fn(async () => {
+            throw toMachineryOrderError(502, undefined);
+          }),
+        }),
+      },
+      'The order service is not reachable. Try again later.',
+      true,
+    ],
+  ])('shows %s, not an empty field', async (_, setup, message, retry) => {
+    renderField(setup);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(!!screen.queryByRole('button', { name: 'Retry' })).toBe(retry);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('offers sign-in after a 401, without asking again', async () => {
+    const orderApi = api({
+      getTemplate: jest.fn(async () => {
+        throw toMachineryOrderError(401, undefined);
+      }),
+    });
+    renderField({ orderApi });
+    expect(
+      await screen.findByText(
+        'Your sign-in has expired. Sign in again to continue.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Sign in with ZITADEL' }),
+    ).toBeEnabled();
+    await settle();
+    expect(orderApi.getTemplate).toHaveBeenCalledTimes(1);
+    expect(secrets[ORDER_TOKEN_SECRET]).toBe('');
+  });
+
+  it('drops the values on another template', async () => {
+    const { onChange, update, lastValue } = renderField();
+    fireEvent.change(await loaded(), { target: { value: 'team-abcdef' } });
+    update({ formContext: { formData: { template: 'db' } } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(undefined));
+    await screen.findByRole('textbox', { name: 'Engine' });
+    expect(lastValue()).toEqual({});
+  });
+
+  it('puts the token into the secret orderToken, never into the form data', async () => {
+    const { onChange } = renderField();
+    await loaded();
+    expect(secrets[ORDER_TOKEN_SECRET]).toBe('token-1');
+    for (const [v] of onChange.mock.calls) {
+      expect(JSON.stringify(v ?? {})).not.toContain('token-1');
+    }
+  });
+});
+
+describe('machineryOrderParametersValidation', () => {
+  function holder(setup: {
+    token?: string;
+    getTemplate?: jest.Mock;
+    projectId?: string | null;
+  }): ApiHolder {
+    const apis = new Map<string, unknown>([
+      [
+        configApiRef.id,
+        new MockConfigApi(
+          setup.projectId === null
+            ? {}
+            : {
+                machineryOrder: {
+                  zitadelProjectId: setup.projectId ?? '123',
+                },
+              },
+        ),
+      ],
+      [
+        oidcAuthApiRef.id,
+        { getAccessToken: jest.fn(async () => setup.token ?? 'token-1') },
+      ],
+      [
+        machineryOrderApiRef.id,
+        api(setup.getTemplate ? { getTemplate: setup.getTemplate } : {}),
+      ],
+    ]);
+    return { get: (ref: { id: string }) => apis.get(ref.id) } as ApiHolder;
+  }
+
+  async function validate(
+    value: unknown,
+    setup: Parameters<typeof holder>[0] = {},
+    formData: Record<string, unknown> = { template: 'vm' },
+  ) {
+    const addError = jest.fn();
+    await machineryOrderParametersValidation(
+      value as Values,
+      { addError } as any,
+      { apiHolder: holder(setup), formData, schema: {}, uiSchema: {} } as any,
+    );
+    return addError.mock.calls.map(c => c[0]);
+  }
+
+  it.each<[string, unknown, string[]]>([
+    ['a valid order', { name: 'team-abcdef' }, []],
+    ['a missing required value', {}, ['Name: is required']],
+    [
+      'a pattern',
+      { name: 'Team-abcdef' },
+      ['Name: does not match ^[a-z][a-z0-9-]*$'],
+    ],
+    [
+      'a profile pattern',
+      { name: 'abcdefgh' },
+      ['Name: does not match ^team-'],
+    ],
+    [
+      'a value enumWhen does not allow',
+      { use_case: 'dev', size: 'small', dev_user: 'me', name: 'team-abcdef' },
+      ['Size: use_case dev allows large or xlarge, got small'],
+    ],
+    [
+      'a required parameter that showWhen activates',
+      { use_case: 'dev', size: 'large', name: 'team-abcdef' },
+      ['Developer user: is required'],
+    ],
+    [
+      'another value for a fixed parameter',
+      { name: 'team-abcdef', lab: 'lab-b' },
+      [],
+    ],
+    ['no value at all', undefined, ['The parameters are not loaded yet.']],
+  ])('%s', async (_, value, errors) => {
+    expect(await validate(value)).toEqual(errors);
+  });
+
+  it('refuses without a template', async () => {
+    expect(await validate({}, {}, { template: '' })).toEqual([
+      'Select a template first.',
+    ]);
+  });
+
+  it.each<[string, Parameters<typeof holder>[0], string]>([
+    [
+      'without a session',
+      { token: '' },
+      'Your sign-in has expired. Sign in again to continue.',
+    ],
+    [
+      'when ordering is not configured',
+      { projectId: null },
+      'Ordering is not configured in this instance.',
+    ],
+    [
+      'when the identity service is unavailable',
+      {
+        getTemplate: jest.fn(async () => {
+          throw toMachineryOrderError(503, { error: 'issuer unreachable' });
+        }),
+      },
+      'The identity service is unavailable. Try again later.',
+    ],
+  ])('refuses %s with the message', async (_, setup, message) => {
+    expect(await validate({ name: 'team-abcdef' }, setup)).toEqual([message]);
+  });
+
+  it('takes the template shown by the field when it is on an earlier step', async () => {
+    const getTemplate = jest.fn(async () => DB);
+    renderField({
+      props: { formContext: { formData: { template: 'db' } } },
+    });
+    await screen.findByRole('textbox', { name: 'Engine' });
+    expect(await validate({}, { getTemplate }, {})).toEqual([]);
+    expect(getTemplate).toHaveBeenCalledWith('db', 'token-1');
+  });
+});
