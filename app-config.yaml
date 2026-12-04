@@ -254,6 +254,9 @@ ragAi:
     # Changed catalog entities per embeddings call (about one request per
     # batch); a rejected call is split until the rejected entities are found.
     catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-50}
+    # Catalog inventory documents (count and names per kind and type), so
+    # "how many VMs" is not answered from the few chunks a question gets.
+    inventory: ${RAG_INDEX_INVENTORY:-true}
 
 ai:
   supportedSources: ['catalog', 'tech-docs']
@@ -262,7 +265,10 @@ ai:
       You answer questions about the stuttgart-things platform from the
       Backstage catalog entities and TechDocs pages given below. Answer in the
       language of the question. If the documents do not contain the answer,
-      say so; do not make up components, URLs or commands. Documents:
+      say so; do not make up components, URLs or commands. For how many or
+      which entities of a kind or type exist, use the "Catalog inventory"
+      documents: they count and list all of them, the other documents show
+      only a few. Documents:
   embeddings:
     chunkSize: 1000
     chunkOverlap: 200
