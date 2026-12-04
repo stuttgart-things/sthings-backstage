@@ -24,6 +24,10 @@
  * ui:options:
  *   templateField: the form field that holds the template name.
  *                  Default: "template".
+ *   clusterField:  the form field that holds the picked management
+ *                  cluster; its value is what the parameter
+ *                  `management_cluster` has for showWhen/enumWhen.
+ *                  Default: "managementCluster".
  *
  * @packageDocumentation
  */
@@ -45,7 +49,14 @@ import {
   TextField,
   Typography,
 } from '@material-ui/core';
-import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChangeEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
 import { oidcAuthApiRef } from '../../apis';
 import { machineryOrderApiRef } from './api';
@@ -72,9 +83,48 @@ import {
 
 export interface ParametersOptions {
   templateField?: string;
+  clusterField?: string;
 }
 
 export const DEFAULT_TEMPLATE_FIELD = 'template';
+export const DEFAULT_CLUSTER_FIELD = 'managementCluster';
+
+/**
+ * Parameters the order service sets from the order and its management
+ * cluster; it refuses an order that sets one ("leave it out").
+ */
+export const SERVICE_PARAMETERS = [
+  'order_id',
+  'management_cluster',
+  'source_path',
+  'environment_config',
+];
+
+/** The parameter the service fills with the order's management cluster. */
+export const MANAGEMENT_CLUSTER_PARAMETER = 'management_cluster';
+
+/** What the form knows of the order besides the parameters. */
+export interface OrderContext {
+  /** The picked management cluster, if any. */
+  managementCluster?: string;
+}
+
+/** A form value that names something: a non-blank string. */
+function nameIn(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v : undefined;
+}
+
+/** The order context from the form data of all steps. */
+export function orderContext(
+  formData: Record<string, unknown> | undefined,
+  options: ParametersOptions,
+): OrderContext {
+  return {
+    managementCluster: nameIn(
+      formData?.[options.clusterField || DEFAULT_CLUSTER_FIELD],
+    ),
+  };
+}
 
 /** The scaffolder secret the action reads the token from (action.ts). */
 export const ORDER_TOKEN_SECRET = 'orderToken';
@@ -88,6 +138,10 @@ export const PARAMETER_MESSAGES = {
   none: 'This template has no parameters to fill in.',
   fixed: 'Set by your role.',
   fromLogin: 'Set from your sign-in.',
+  fromService: 'Set when the order is placed.',
+  fromCluster: 'The picked management cluster.',
+  clusterMissing: (field: string) =>
+    `Some choices depend on the management cluster, which is not picked yet (form field "${field}"). Pick it first, on this or an earlier step; otherwise the order may be refused.`,
   yourself: 'Yourself',
   notSet: 'Not set',
   random: 'Random',
@@ -105,16 +159,24 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * The form values as the service judges them: a parameter bound to the
- * login (`identity: user`) is set by the service, so a value for it is left
- * out (the service would refuse any other than the login).
+ * login (`identity: user`) or set by the service (SERVICE_PARAMETERS)
+ * gets no value from the form. `management_cluster` gets the picked
+ * cluster, as the service will set it, so showWhen and enumWhen on it
+ * apply; without a picked cluster it keeps its default.
  */
 export function orderInput(
   params: TemplateParameter[],
   values: Values,
+  context: OrderContext = {},
 ): Values {
   const out: Values = { ...values };
   for (const p of params) {
-    if (p.identity === 'user') delete out[p.name];
+    if (p.identity === 'user' || SERVICE_PARAMETERS.includes(p.name)) {
+      delete out[p.name];
+    }
+    if (p.name === MANAGEMENT_CLUSTER_PARAMETER && context.managementCluster) {
+      out[p.name] = context.managementCluster;
+    }
   }
   return out;
 }
@@ -133,18 +195,26 @@ function toNumber(v: unknown): unknown {
  * the service fills it from the login. A number parameter takes numbers.
  *
  * `values` (what is sent) holds only parameters of the template, never an
- * empty value (blank, empty list: the service applies the default), and
- * numbers for number parameters. Fixed values stay forced in.
+ * empty value (blank, empty list: the service applies the default), never
+ * a parameter the service sets (SERVICE_PARAMETERS), and numbers for
+ * number parameters. Fixed values stay forced in.
  */
 export function evaluateOrder(
   params: TemplateParameter[],
   values: Values,
+  context: OrderContext = {},
 ): SchemaEvaluation {
-  const ev = evaluateSchema(params, orderInput(params, values));
+  const ev = evaluateSchema(params, orderInput(params, values, context));
   const errors = { ...ev.errors };
   for (const f of ev.fields) {
     const p = f.parameter;
-    if (p.identity && errors[p.name] === 'is required') delete errors[p.name];
+    // Filled from the login or by the service: never missing.
+    if (
+      (p.identity || SERVICE_PARAMETERS.includes(p.name)) &&
+      errors[p.name] === 'is required'
+    ) {
+      delete errors[p.name];
+    }
     const v = ev.values[p.name];
     if (
       f.active &&
@@ -161,7 +231,8 @@ export function evaluateOrder(
   const send: Values = {};
   for (const [name, v] of Object.entries(ev.values)) {
     const p = byName.get(name);
-    if (!p || (isEmpty(v) && !p.fixed)) continue;
+    if (!p || SERVICE_PARAMETERS.includes(name)) continue;
+    if (isEmpty(v) && !p.fixed) continue;
     send[name] = p.type === 'number' ? toNumber(v) : v;
   }
   return {
@@ -177,19 +248,36 @@ export function evaluateOrder(
  * claim-machinery-api's form and the claims CLI do: a single value by the
  * first allowed one, a list by its allowed items. The value looked at is
  * the one given, else the default. Only editable parameters change (not
- * fixed, hidden or inactive ones). Repeats until stable, as a replaced
- * value can narrow others. values is not modified.
+ * fixed, hidden or inactive ones, nor those set from the login or by the
+ * service). Conditions see the order context (the picked cluster as
+ * `management_cluster`). Repeats until stable, as a replaced value can
+ * narrow others. values is not modified.
  */
 export function narrowToAllowed(
   params: TemplateParameter[],
   values: Values,
+  context: OrderContext = {},
 ): Values {
+  return narrowValues(params, values, context).values;
+}
+
+/** {@link narrowToAllowed}, with the names of the parameters it changed. */
+export function narrowValues(
+  params: TemplateParameter[],
+  values: Values,
+  context: OrderContext = {},
+): { values: Values; changed: string[] } {
   let out = values;
+  const changed = new Set<string>();
   for (let i = 0; i <= params.length; i++) {
     let next: Values | undefined;
-    for (const f of evaluateSchema(params, out).fields) {
+    const input = orderInput(params, out, context);
+    for (const f of evaluateSchema(params, input).fields) {
       const allowed = f.allowed;
       if (f.display !== 'input' || !allowed || allowed.length === 0) continue;
+      // A value the form does not send (set from the login or by the
+      // service) is left alone.
+      if (!isEditable(f.parameter)) continue;
       const v = f.value;
       if (v === undefined || v === null || v === '') continue;
       if (Array.isArray(v)) {
@@ -197,16 +285,37 @@ export function narrowToAllowed(
         if (kept.length !== v.length) {
           next = next ?? { ...out };
           next[f.parameter.name] = kept;
+          changed.add(f.parameter.name);
         }
       } else if (!allowed.includes(String(v))) {
         next = next ?? { ...out };
         next[f.parameter.name] = allowed[0];
+        changed.add(f.parameter.name);
       }
     }
-    if (!next) return out;
+    if (!next) break;
     out = next;
   }
-  return out;
+  return { values: out, changed: [...changed] };
+}
+
+/** Whether p's conditions look at the management cluster. */
+function dependsOnCluster(p: TemplateParameter): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(
+      p.showWhen ?? {},
+      MANAGEMENT_CLUSTER_PARAMETER,
+    ) ||
+    Object.prototype.hasOwnProperty.call(
+      p.enumWhen ?? {},
+      MANAGEMENT_CLUSTER_PARAMETER,
+    )
+  );
+}
+
+/** Whether the form sends a value for p (not set from login or service). */
+function isEditable(p: TemplateParameter): boolean {
+  return p.identity !== 'user' && !SERVICE_PARAMETERS.includes(p.name);
 }
 
 /** The value as an input shows it. */
@@ -231,11 +340,13 @@ function parseNumber(text: string): unknown {
 }
 
 /**
- * The template a field's value was made for, by the field's id. A field on
+ * What a field's value was made for, by the field's id: the template, and
+ * the parameters narrowing filled in (not picked by the user). A field on
  * a later step is mounted again after going back; its value must not be
- * carried over to another template picked meanwhile.
+ * carried over to another template picked meanwhile, and a filled-in
+ * value must give way to the default when the cluster changed.
  */
-const valueOwners = new Map<string, string>();
+const valueOwners = new Map<string, { template: string; filled: string[] }>();
 
 function projectIdOf(configured: unknown): string {
   return typeof configured === 'string' ? configured.trim() : '';
@@ -280,7 +391,11 @@ export const machineryOrderParametersValidation: CustomFieldValidator<
     if (!token) throw toMachineryOrderError(401, undefined);
     const template = await api.getTemplate(templateName, token);
     const params = template.spec?.parameters ?? [];
-    const { errors } = evaluateOrder(params, value);
+    const { errors } = evaluateOrder(
+      params,
+      value,
+      orderContext(context.formData, options),
+    );
     for (const p of params) {
       if (errors[p.name]) validation.addError(`${label(p)}: ${errors[p.name]}`);
     }
@@ -308,6 +423,14 @@ export const MachineryOrderParameters = ({
   const picked = formContext?.formData?.[templateField];
   const templateName =
     typeof picked === 'string' && picked.trim() ? picked : undefined;
+  const clusterName = orderContext(
+    formContext?.formData,
+    options,
+  ).managementCluster;
+  const ctx: OrderContext = useMemo(
+    () => ({ managementCluster: clusterName }),
+    [clusterName],
+  );
 
   const { result, retry } = useOrderData(order, templateName, token =>
     api.getTemplate(templateName as string, token),
@@ -331,14 +454,52 @@ export const MachineryOrderParameters = ({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   const id = idSchema?.$id ?? 'parameters';
-  // Sets the value and records the template it was made for.
+  // Parameters narrowing filled in, not picked by the user: they give way
+  // to the default before narrowing again (another cluster).
+  const owner = valueOwners.get(id);
+  const [initialFilled] = useState(
+    () =>
+      new Set(
+        formData !== undefined && owner && owner.template === templateName
+          ? owner.filled
+          : [],
+      ),
+  );
+  const filled = useRef(initialFilled);
+  // Values narrowing replaced although the user picked them, by parameter.
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  // Sets the value and records what it was made for.
   const emit = useCallback(
     (v: Values | undefined, template?: string) => {
       if (v === undefined || !template) valueOwners.delete(id);
-      else valueOwners.set(id, template);
+      else valueOwners.set(id, { template, filled: [...filled.current] });
       onChange(v as Values);
     },
     [id, onChange],
+  );
+  /**
+   * Narrows base; records what it filled in, and a note for each value
+   * the user had picked that is replaced.
+   */
+  const narrow = useCallback(
+    (all: TemplateParameter[], base: Values, chosen?: string) => {
+      const { values, changed } = narrowValues(all, base, ctx);
+      const replaced: Record<string, string> = {};
+      for (const name of changed) {
+        if (name === chosen) continue;
+        const was = base[name];
+        if (!filled.current.has(name) && !isEmpty(was)) {
+          replaced[name] =
+            `${asText(was)} is not allowed here any more; changed to ${asText(values[name])}.`;
+        }
+        filled.current.add(name);
+      }
+      if (Object.keys(replaced).length > 0) {
+        setNotes(n => ({ ...n, ...replaced }));
+      }
+      return values;
+    },
+    [ctx],
   );
 
   // The token for the action, set only when it changed: setSecrets
@@ -388,9 +549,7 @@ export const MachineryOrderParameters = ({
   // the read of the new one fails, and when the field comes back on a
   // later step after the template was changed.
   const valueTemplate = useRef(
-    formData !== undefined && valueOwners.has(id)
-      ? valueOwners.get(id)
-      : templateName,
+    formData !== undefined && owner ? owner.template : templateName,
   );
   const loadedFor = useRef<string>();
   useEffect(() => {
@@ -400,21 +559,32 @@ export const MachineryOrderParameters = ({
     setRaw({});
     setDrafts({});
     setTouched({});
+    setNotes({});
+    filled.current = new Set();
     emit(undefined);
   }, [templateName, emit, setRaw]);
 
-  // Once per template: narrow the values to what the schema allows and
-  // put the parameters to send into the form.
+  // Once per template, and again when the picked cluster changes: narrow
+  // the values to what the schema allows and put the parameters to send
+  // into the form.
+  const narrowedFor = useRef<string>();
   useEffect(() => {
     if (result.state !== 'ready' || !templateName) return;
-    if (loadedFor.current === templateName) return;
+    const first = loadedFor.current !== templateName;
+    if (!first && narrowedFor.current === ctx.managementCluster) return;
     loadedFor.current = templateName;
+    narrowedFor.current = ctx.managementCluster;
     const all = result.data.spec?.parameters ?? [];
-    const start = narrowToAllowed(all, rawRef.current);
-    setRaw(start);
-    emit(evaluateOrder(all, start).values, templateName);
-    freshToken();
-  }, [result, templateName, emit, setRaw, freshToken]);
+    // Filled-in values give way to the defaults; narrowing fills in again
+    // what the current cluster does not allow.
+    const base: Values = { ...rawRef.current };
+    for (const name of filled.current) delete base[name];
+    filled.current = new Set();
+    const next = narrow(all, base);
+    setRaw(next);
+    emit(evaluateOrder(all, next, ctx).values, templateName);
+    if (first) freshToken();
+  }, [result, templateName, ctx, narrow, emit, setRaw, freshToken]);
 
   const title = schema.title || 'Parameters';
   const frame = (body: JSX.Element) => (
@@ -440,14 +610,20 @@ export const MachineryOrderParameters = ({
     );
   }
 
-  const evaluation = evaluateOrder(params, raw);
+  const evaluation = evaluateOrder(params, raw, ctx);
   const submitted = (rawErrors?.length ?? 0) > 0;
 
   const set = (name: string, value: unknown) => {
-    const next = narrowToAllowed(params, { ...rawRef.current, [name]: value });
+    filled.current.delete(name);
+    setNotes(n => {
+      if (!(name in n)) return n;
+      const { [name]: _, ...rest } = n;
+      return rest;
+    });
+    const next = narrow(params, { ...rawRef.current, [name]: value }, name);
     setRaw(next);
     setTouched(t => (t[name] ? t : { ...t, [name]: true }));
-    emit(evaluateOrder(params, next).values, templateName);
+    emit(evaluateOrder(params, next, ctx).values, templateName);
     freshToken();
   };
   const setDraft = (name: string, text: string, value: unknown) => {
@@ -469,22 +645,8 @@ export const MachineryOrderParameters = ({
     const error =
       f.error && (touched[name] || submitted) ? capitalize(f.error) : undefined;
     const required = !!p.required && !hasDefault(p) && !p.valueFrom;
-    const help = error ?? p.description;
+    const help = error ?? notes[name] ?? p.description;
 
-    if (p.identity === 'user') {
-      return (
-        <TextField
-          key={name}
-          id={fid}
-          label={label(p)}
-          value=""
-          disabled
-          fullWidth
-          margin="normal"
-          helperText={PARAMETER_MESSAGES.fromLogin}
-        />
-      );
-    }
     if (f.display === 'readonly') {
       return (
         <TextField
@@ -498,6 +660,30 @@ export const MachineryOrderParameters = ({
           InputProps={{ readOnly: true }}
           error={!!error}
           helperText={error ?? PARAMETER_MESSAGES.fixed}
+        />
+      );
+    }
+    if (!isEditable(p)) {
+      // Not sent: the login or the service sets it. Only the picked cluster
+      // is known here; the others are shown without their value.
+      const isCluster = p.name === MANAGEMENT_CLUSTER_PARAMETER;
+      let text = '';
+      if (isCluster) text = ctx.managementCluster ?? asText(p.default);
+      let note: string = PARAMETER_MESSAGES.fromService;
+      if (p.identity === 'user') note = PARAMETER_MESSAGES.fromLogin;
+      else if (isCluster && ctx.managementCluster) {
+        note = PARAMETER_MESSAGES.fromCluster;
+      }
+      return (
+        <TextField
+          key={name}
+          id={fid}
+          label={label(p)}
+          value={text}
+          disabled
+          fullWidth
+          margin="normal"
+          helperText={note}
         />
       );
     }
@@ -639,6 +825,13 @@ export const MachineryOrderParameters = ({
       <Typography variant="body2" color="textSecondary">
         {title}
       </Typography>
+      {!ctx.managementCluster && params.some(dependsOnCluster) && (
+        <Typography color="error" variant="body2">
+          {PARAMETER_MESSAGES.clusterMissing(
+            options.clusterField || DEFAULT_CLUSTER_FIELD,
+          )}
+        </Typography>
+      )}
       {shown.map(renderField)}
     </Box>
   );

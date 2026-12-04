@@ -264,12 +264,14 @@ values in the form (`effectiveSchema.ts`):
 | Schema | In the form |
 |---|---|
 | `showWhen` | The input is shown only while the condition matches; its value is not sent otherwise (it comes back while the field stays on screen) |
-| `enumWhen` | The choices are narrowed by the controlling value; a value no longer allowed is replaced by the first allowed one (a list keeps its allowed items) |
+| `enumWhen` | The choices are narrowed by the controlling value; a value no longer allowed is replaced by the first allowed one (a list keeps its allowed items), with a note on the input when the user had picked it. A value filled in this way gives way to the default again when the controlling value (e.g. the cluster) changes |
 | `enum` | A select; `multiselect` or `type: array` a multiple select; `allowRandom` adds "Random", which picks an allowed value at once |
 | `fixed` | Read-only with its value ("Set by your role"); the fixed value is sent, whatever the form held |
 | `hidden` | Not shown; its default applies |
 | `identity: user` | Read-only ("Set from your sign-in"); no value is sent, the service sets it from the login |
 | `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner` |
+| `management_cluster` | Takes the picked management cluster (see `clusterField`) for `showWhen`/`enumWhen`, as the service sets it from the order's cluster; never sent, also when fixed; if not hidden, shown read-only with the picked cluster (else its default) |
+| `order_id`, `source_path`, `environment_config` | Set by the service; never sent, also when fixed (the service refuses an order that sets them); if not hidden, shown read-only without its value (a fixed one with its value, "Set by your role") |
 | `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list; a number parameter is sent as a number, also from an enum |
 | `required`, `minLength`/`maxLength`, `pattern`, `profilePattern` | Checked on the input; shown once the input was changed or the step was refused |
 
@@ -302,6 +304,23 @@ the form data.
 | `ui:options` | Default | |
 |---|---|---|
 | `templateField` | `template` | The form field with the template name, as for the cluster picker |
+| `clusterField` | `managementCluster` | The form field with the picked management cluster (`MachineryOrderClusterPicker`): on the same or an earlier step, a top-level key |
+
+With a cluster picked, the parameters are judged as the service will judge
+them on that cluster: an enum narrowed by `enumWhen` on `management_cluster`
+offers only what the cluster allows, and a value or default it does not
+allow is replaced by the first allowed one, also when the cluster changes.
+Without a picked cluster, `management_cluster` keeps its default. The
+validator uses the same cluster. The value compared is the cluster's name as
+the picker offers it.
+
+**The cluster picker must be on the same step as the parameters or an
+earlier one.** On a later step the field and its validator do not know the
+cluster: choices that depend on it are not narrowed, the form accepts a
+value the cluster does not allow, and the order fails with a 400 at the
+end. While a template that depends on the cluster (`showWhen` or `enumWhen`
+on `management_cluster`) has no picked cluster, the field shows a warning
+naming `clusterField`.
 
 Mark the field `required`: its value is set only once the template's
 parameters are loaded, so a step whose parameters never loaded is refused,
@@ -329,6 +348,7 @@ parameters:
         ui:field: MachineryOrderParameters
         ui:options:
           templateField: template
+          clusterField: managementCluster # same or an earlier step
 
 steps:
   - id: order
