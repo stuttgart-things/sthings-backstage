@@ -23,6 +23,7 @@ describe('readIndexingOptions', () => {
       catalogBatchSize: DEFAULT_CATALOG_BATCH_SIZE,
       inventory: true,
       inventoryInlineNames: 10,
+      inventoryTags: [],
     });
   });
 
@@ -37,6 +38,7 @@ describe('readIndexingOptions', () => {
               catalogBatchSize: '5',
               inventory: 'false',
               inventoryInlineNames: '0',
+              inventoryTags: ' Proxmox, vsphere,,proxmox ',
             },
           },
         }),
@@ -47,7 +49,47 @@ describe('readIndexingOptions', () => {
       catalogBatchSize: 5,
       inventory: false,
       inventoryInlineNames: 0,
+      inventoryTags: ['proxmox', 'vsphere'],
     });
+  });
+
+  it.each(['', ' , ', []])('reads inventoryTags %p as none', inventoryTags => {
+    expect(
+      readIndexingOptions(
+        new ConfigReader({ ragAi: { indexing: { inventoryTags } } }),
+      ).inventoryTags,
+    ).toEqual([]);
+  });
+
+  it.each([
+    [['proxmox', ''], ['proxmox'], false],
+    [['proxmox', null], ['proxmox'], false],
+    [['proxmox', 3], ['proxmox'], true],
+    [5, [], true],
+    [{ a: 'b' }, [], true],
+    ['', [], false],
+  ])(
+    'reads inventoryTags %p as %p (warning: %p)',
+    (inventoryTags, expected, warns) => {
+      const warn = jest.fn();
+      expect(
+        readIndexingOptions(
+          new ConfigReader({ ragAi: { indexing: { inventoryTags } } } as any),
+          { warn } as unknown as LoggerService,
+        ).inventoryTags,
+      ).toEqual(expected);
+      expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0);
+    },
+  );
+
+  it('reads inventoryTags as a list', () => {
+    expect(
+      readIndexingOptions(
+        new ConfigReader({
+          ragAi: { indexing: { inventoryTags: ['Proxmox', ' ', 'vsphere'] } },
+        }),
+      ).inventoryTags,
+    ).toEqual(['proxmox', 'vsphere']);
   });
 
   it.each([-1, 2.5, 'abc', ''])(
@@ -629,6 +671,72 @@ describe('runIndexing with the catalog inventory', () => {
         rows().find(r => r.metadata.inventory === 'overview')!.content,
       ).toContain('\nComponent: 2\nSystem: 2');
     });
+  });
+
+  it('adds tag lists for configured tags and removes them when unset', async () => {
+    const { deps, replace, setEntities, ids, deleteDocuments } =
+      inventorySetup();
+    const vm = (name: string, tags: string[]) => {
+      const e = entity('Resource', name, { spec: { type: 'vm' } });
+      return { ...e, metadata: { ...e.metadata, tags } } as TestEntity;
+    };
+    setEntities([
+      ...initialEntities(),
+      vm('vm-1', ['platform-a']),
+      vm('vm-2', ['platform-a']),
+      vm('vm-3', ['platform-b']),
+    ]);
+    const tagged = {
+      ...deps,
+      inventory: { ...deps.inventory!, tags: ['platform-a'] },
+    };
+    await runIndexing(tagged);
+    expect(ids()).toContain('kind:Resource/type:vm/tag:platform-a');
+    expect(ids()).not.toContain('kind:Resource/type:vm/tag:platform-b');
+    replace.mockClear();
+
+    // unchanged: nothing embedded
+    await runIndexing(tagged);
+    expect(replace).not.toHaveBeenCalled();
+
+    // tag no longer configured: list removed, overview without tag counts
+    const result = await runIndexing(deps);
+    expect(deleteDocuments).toHaveBeenCalledWith({
+      filter: {
+        source: 'catalog',
+        inventory: 'kind:Resource/type:vm/tag:platform-a',
+      },
+    });
+    expect(result.removed).toContain(
+      'inventory:kind:Resource/type:vm/tag:platform-a',
+    );
+    expect(replacedIds(replace)).toEqual(['overview']);
+    expect(ids().some(id => id.includes('/tag:'))).toBe(false);
+  });
+
+  it('removes the lists of a configured tag no entity carries any more', async () => {
+    const { deps, setEntities, ids, rows } = inventorySetup();
+    const vm = (name: string, tags: string[]) => {
+      const e = entity('Resource', name, { spec: { type: 'vm' } });
+      return { ...e, metadata: { ...e.metadata, tags } } as TestEntity;
+    };
+    const tagged = {
+      ...deps,
+      inventory: { ...deps.inventory!, tags: ['platform-a'] },
+    };
+    setEntities([...initialEntities(), vm('vm-1', ['platform-a'])]);
+    await runIndexing(tagged);
+    expect(ids()).toContain('kind:Resource/type:vm/tag:platform-a');
+
+    setEntities([...initialEntities(), vm('vm-1', [])]);
+    const result = await runIndexing(tagged);
+    expect(result.removed).toContain(
+      'inventory:kind:Resource/type:vm/tag:platform-a',
+    );
+    expect(ids().some(id => id.includes('/tag:'))).toBe(false);
+    expect(
+      rows().find(r => r.metadata.inventory === 'overview')!.content,
+    ).not.toContain('Tag platform-a');
   });
 
   it('removes the document of a kind that is gone', async () => {

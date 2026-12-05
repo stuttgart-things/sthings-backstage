@@ -1,3 +1,10 @@
+# [1.50.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.49.0...v1.50.0) (2026-12-05)
+
+
+### Features
+
+* **backend:** RAG-AI inventory overview names small groups ([#313](https://github.com/stuttgart-things/sthings-backstage/issues/313)) ([e5a01ee](https://github.com/stuttgart-things/sthings-backstage/commit/e5a01ee4da2e25b89d64c9639d900d4cca2acd11))
+
 # [1.49.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.48.3...v1.49.0) (2026-12-04)
 
 
