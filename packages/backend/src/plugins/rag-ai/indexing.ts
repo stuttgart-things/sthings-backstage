@@ -336,7 +336,7 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   let inventory = deps.inventory
     ? buildInventory(entities, {
         inlineNames: deps.inventory.inlineNames,
-        maxLine: deps.inventory.chunkSize || DEFAULT_INVENTORY_CHUNK_SIZE,
+        chunkSize: deps.inventory.chunkSize || DEFAULT_INVENTORY_CHUNK_SIZE,
       })
     : [];
   const keepInventory = await keepStoredInventory(deps, hashes, inventory);

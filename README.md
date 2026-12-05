@@ -337,9 +337,12 @@ embeds synthetic inventory documents (`inventory.ts`), built from the catalog:
   of every group of up to `inventoryInlineNames` entities (default 10), e.g.
   `Resource: 40 (type cluster: 3 [a, b, c], type vm: 37)`. A question like "which
   groups?" then gets all small groups from the one overview chunk, even when their own
-  list chunks are not among the retrieved ones. Users are never named. Names that
-  would make a kind's line longer than `chunkSize` are left out (the counts stay); a
-  long overview is split like the lists, with the same header on every part,
+  list chunks are not among the retrieved ones. Users are never named. The overview
+  stays **one chunk**: names are added smallest groups first while the whole overview,
+  header included, fits `chunkSize`; the counts of all kinds are always there. Only
+  when the counts alone do not fit is the overview split, with the same header on every
+  part plus the kinds in it (`Part 2 of 3: Group, Resource`). Characters that structure
+  the overview (`[ ] , :`) are removed from types,
 - one **list per kind and `spec.type`** (per kind when it has no types) with the entity
   names (`namespace/name` outside `default`), sorted.
 

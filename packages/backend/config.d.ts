@@ -44,7 +44,8 @@ export interface Config {
        * The inventory overview also names the entities of every kind/type
        * group of up to this many entities, e.g. `Group: 6 (type admin: 2
        * [a, b], type team: 4 [c, d, e, f])`, so one retrieved chunk answers
-       * "which" for small groups. Defaults to 10
+       * "which" for small groups. Names are added, smallest groups first,
+       * only while the overview stays one chunk. Defaults to 10
        * (RAG_INDEX_INVENTORY_INLINE_NAMES); 0 lists counts only. Users are
        * never named.
        */

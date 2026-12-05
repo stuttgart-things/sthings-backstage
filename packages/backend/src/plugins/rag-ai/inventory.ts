@@ -26,10 +26,11 @@ export type InventoryOptions = {
    */
   inlineNames?: number;
   /**
-   * Longest overview line (one per kind) in characters, normally the chunk
-   * size: names that would make a line longer are left out, the counts stay.
+   * Chunk size (ai.embeddings.chunkSize): names are added to the overview,
+   * smallest groups first, only while the whole overview (header included)
+   * stays within one chunk. The counts are always there.
    */
-  maxLine?: number;
+  chunkSize?: number;
 };
 
 /**
@@ -62,15 +63,27 @@ export type InventoryDoc = {
   total: number;
   /** Entity names (group) or `<Kind>: <count> (...)` lines (overview). */
   items: string[];
+  /**
+   * Overview: the kind of each item, named in the header of each part when
+   * the overview has to be split.
+   */
+  labels?: string[];
   /** Separator of the items in a chunk. */
   separator: string;
 };
 
-/** spec.type on one line and in lower case, '' when there is none. */
+/**
+ * spec.type on one line and in lower case, without the characters that
+ * structure the overview (`[ ] , :`); '' when there is none.
+ */
 function typeOf(entity: Entity): string {
   const type = entity.spec?.type;
   return typeof type === 'string'
-    ? type.replace(/\s+/g, ' ').trim().toLowerCase()
+    ? type
+        .replace(/[[\],:]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
     : '';
 }
 
@@ -81,6 +94,9 @@ function shortRef(entity: Entity): string {
     ? entity.metadata.name
     : `${namespace}/${entity.metadata.name}`;
 }
+
+/** Same length as a real date, to size the overview header. */
+const DATE_PLACEHOLDER = '0000-00-00';
 
 const byText = (a: string, b: string) => a.localeCompare(b, 'en');
 
@@ -93,7 +109,7 @@ export function buildInventory(
   entities: Entity[],
   {
     inlineNames = DEFAULT_INVENTORY_INLINE_NAMES,
-    maxLine = DEFAULT_INVENTORY_CHUNK_SIZE,
+    chunkSize = DEFAULT_INVENTORY_CHUNK_SIZE,
   }: InventoryOptions = {},
 ): InventoryDoc[] {
   // kind (lower case) -> type -> names. Kinds and types are matched
@@ -119,8 +135,15 @@ export function buildInventory(
     types.set(type, [...(types.get(type) ?? []), shortRef(entity)]);
   }
 
+  type Group = { kind: string; label: string; names: string[] };
+  type KindLine = {
+    kind: string;
+    count: number;
+    typed: boolean;
+    groups: Group[];
+  };
   const docs: InventoryDoc[] = [];
-  const overview: string[] = [];
+  const lines: KindLine[] = [];
   let total = 0;
   for (const lower of [...kinds.keys()].sort(byText)) {
     const { kind, types } = kinds.get(lower)!;
@@ -131,35 +154,20 @@ export function buildInventory(
       names.sort(byText);
     }
     const typed = typeNames.filter(Boolean);
-    // [label, names] per group; the untyped group last.
-    const groups: [string, string[]][] = typed.map(t => [
-      `type ${t}`,
-      types.get(t)!,
-    ]);
+    // the untyped group last
+    const groups: Group[] = typed.map(t => ({
+      kind,
+      label: `type ${t}`,
+      names: types.get(t)!,
+    }));
     if (types.has('')) {
-      groups.push([typed.length ? 'without type' : '', types.get('')!]);
+      groups.push({
+        kind,
+        label: typed.length ? 'without type' : '',
+        names: types.get('')!,
+      });
     }
-    const named = new Set<string[]>();
-    const line = () => {
-      const part = ([label, names]: [string, string[]]) =>
-        `${label ? `${label}: ` : ''}${names.length}${
-          named.has(names) ? ` [${names.join(', ')}]` : ''
-        }`;
-      return typed.length
-        ? `${kind}: ${count} (${groups.map(part).join(', ')})`
-        : `${kind}: ${part(groups[0])}`;
-    };
-    if (!COUNT_ONLY_KINDS.has(lower)) {
-      for (const [, names] of groups) {
-        if (names.length <= inlineNames) {
-          named.add(names);
-          if (line().length > maxLine) {
-            named.delete(names);
-          }
-        }
-      }
-    }
-    overview.push(line());
+    lines.push({ kind, count, typed: typed.length > 0, groups });
     if (COUNT_ONLY_KINDS.has(lower)) {
       continue;
     }
@@ -176,23 +184,53 @@ export function buildInventory(
       });
     }
   }
-  if (overview.length === 0) {
+  if (lines.length === 0) {
     return [];
   }
-  return [
-    {
-      id: INVENTORY_OVERVIEW,
-      subject: `number of catalog entities per kind and type${
-        inlineNames > 0
-          ? `, with the names of groups of up to ${inlineNames} in brackets`
-          : ''
-      }`,
-      total,
-      items: overview,
-      separator: '\n',
-    },
-    ...docs,
-  ];
+
+  const named = new Set<Group>();
+  const part = (g: Group) =>
+    `${g.label ? `${g.label}: ` : ''}${g.names.length}${
+      named.has(g) ? ` [${g.names.join(', ')}]` : ''
+    }`;
+  const overview = (): InventoryDoc => ({
+    id: INVENTORY_OVERVIEW,
+    subject: `number of catalog entities per kind and type${
+      inlineNames > 0
+        ? `, with the names of groups of up to ${inlineNames} in brackets where they fit`
+        : ''
+    }`,
+    total,
+    items: lines.map(l =>
+      l.typed
+        ? `${l.kind}: ${l.count} (${l.groups.map(part).join(', ')})`
+        : `${l.kind}: ${part(l.groups[0])}`,
+    ),
+    labels: lines.map(l => l.kind),
+    separator: '\n',
+  });
+  // Names of the smallest groups first, while the overview stays one chunk.
+  const fits = () =>
+    inventoryChunks(overview(), DATE_PLACEHOLDER, Infinity)[0].length <=
+    chunkSize;
+  const candidates = lines
+    .filter(l => !COUNT_ONLY_KINDS.has(l.kind.toLowerCase()))
+    .flatMap(l => l.groups)
+    .filter(g => g.names.length <= inlineNames)
+    .sort(
+      (a, b) =>
+        a.names.length - b.names.length ||
+        byText(a.kind, b.kind) ||
+        byText(a.label, b.label),
+    );
+  for (const group of candidates) {
+    named.add(group);
+    if (!fits()) {
+      named.delete(group);
+      break;
+    }
+  }
+  return [overview(), ...docs];
 }
 
 /**
@@ -202,7 +240,8 @@ export function buildInventory(
  * `Catalog inventory, count and complete list of Resource entities of type
  * vm: 37 in total (inventory last changed 2026-12-04). Part 1 of 2, items
  * 1-25:` followed by the names. Items are packed up to `chunkSize`
- * characters (at least one per chunk); the header comes on top.
+ * characters (at least one per chunk); the header comes on top. A split
+ * overview names the kinds of each part instead of the item range.
  */
 export function inventoryChunks(
   doc: InventoryDoc,
@@ -224,20 +263,19 @@ export function inventoryChunks(
   }
   parts.push(current);
 
-  const what =
+  const subject =
     doc.id === INVENTORY_OVERVIEW
       ? `Catalog inventory overview, ${doc.subject}: ${doc.total} entities in total`
       : `Catalog inventory, count and complete list of ${doc.subject}: ${doc.total} in total`;
   let first = 1;
   return parts.map((items, i) => {
+    const which = doc.labels
+      ? `: ${doc.labels.slice(first - 1, first - 1 + items.length).join(', ')}`
+      : `, items ${first}-${first + items.length - 1}:`;
     const range =
-      parts.length > 1
-        ? ` Part ${i + 1} of ${parts.length}, items ${first}-${
-            first + items.length - 1
-          }:`
-        : '';
+      parts.length > 1 ? ` Part ${i + 1} of ${parts.length}${which}` : '';
     first += items.length;
-    return `${what} (inventory last changed ${changedOn}).${range}\n${items.join(
+    return `${subject} (inventory last changed ${changedOn}).${range}\n${items.join(
       doc.separator,
     )}`;
   });
