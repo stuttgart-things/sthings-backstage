@@ -263,6 +263,20 @@ ragAi:
     # Tags with their own lists per kind and type, comma-separated, e.g.
     # "proxmox,vsphere" for the platform entities run on; empty: none.
     inventoryTags: ${RAG_INDEX_INVENTORY_TAGS:-}
+  # Suggested questions as chips in the "Ask AI" dialog (README "Pinned
+  # questions"). A click asks the question live; `link` is shown above the
+  # answer. Empty: no chips. Set per instance, e.g. in app-config.<env>.yaml:
+  #   pinnedQuestions:
+  #     - question: How many VMs are in the catalog?
+  #       link:
+  #         title: All VMs in the catalog
+  #         url: /catalog?filters[kind]=resource&filters[type]=vm
+  #     - question: Which templates can I use to order a VM?
+  #       link:
+  #         title: Create...
+  #         url: /create
+  #     - question: Who owns the developer portal?
+  pinnedQuestions: []
 
 ai:
   supportedSources: ['catalog', 'tech-docs']
