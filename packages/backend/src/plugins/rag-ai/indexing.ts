@@ -14,6 +14,7 @@ import { classifyError, describeError, errorText } from './errors';
 import {
   buildInventory,
   DEFAULT_INVENTORY_CHUNK_SIZE,
+  DEFAULT_INVENTORY_INLINE_NAMES,
   INVENTORY_OVERVIEW,
   InventoryDoc,
   inventoryChunks,
@@ -46,35 +47,65 @@ export type RagAiIndexingOptions = {
   catalogBatchSize: number;
   /** Embed the catalog inventory documents (inventory.ts). */
   inventory: boolean;
+  /** Groups of up to this many entities are named in the overview; 0: off. */
+  inventoryInlineNames: number;
 };
+
+/**
+ * An integer option of ragAi.indexing (also given as an env string), the
+ * default with a warning when it is not an integer >= min.
+ */
+function readInteger(
+  indexing: Config | undefined,
+  key: string,
+  min: number,
+  fallback: number,
+  logger?: LoggerService,
+): number {
+  if (!indexing?.has(key)) {
+    return fallback;
+  }
+  let value: number | undefined;
+  try {
+    value = indexing.getOptionalNumber(key);
+  } catch {
+    value = undefined;
+  }
+  if (value !== undefined && Number.isInteger(value) && value >= min) {
+    return value;
+  }
+  logger?.warn(
+    `RAG-AI indexing: ragAi.indexing.${key} must be ${
+      min > 0 ? 'a positive integer' : 'an integer >= 0'
+    }, using ${fallback}`,
+  );
+  return fallback;
+}
 
 export function readIndexingOptions(
   config: Config,
   logger?: LoggerService,
 ): RagAiIndexingOptions {
   const indexing = config.getOptionalConfig('ragAi.indexing');
-  let catalogBatchSize = DEFAULT_CATALOG_BATCH_SIZE;
-  if (indexing?.has('catalogBatchSize')) {
-    let value: number | undefined;
-    try {
-      value = indexing.getOptionalNumber('catalogBatchSize');
-    } catch {
-      value = undefined;
-    }
-    if (value !== undefined && Number.isInteger(value) && value > 0) {
-      catalogBatchSize = value;
-    } else {
-      logger?.warn(
-        `RAG-AI indexing: ragAi.indexing.catalogBatchSize must be a positive integer, using ${DEFAULT_CATALOG_BATCH_SIZE}`,
-      );
-    }
-  }
   return {
     enabled: indexing?.getOptionalBoolean('enabled') ?? true,
     schedule:
       indexing?.getOptionalString('schedule')?.trim() || DEFAULT_INDEX_SCHEDULE,
-    catalogBatchSize,
+    catalogBatchSize: readInteger(
+      indexing,
+      'catalogBatchSize',
+      1,
+      DEFAULT_CATALOG_BATCH_SIZE,
+      logger,
+    ),
     inventory: indexing?.getOptionalBoolean('inventory') ?? true,
+    inventoryInlineNames: readInteger(
+      indexing,
+      'inventoryInlineNames',
+      0,
+      DEFAULT_INVENTORY_INLINE_NAMES,
+      logger,
+    ),
   };
 }
 
@@ -156,6 +187,11 @@ export type IndexingDeps = {
 export type InventoryStore = {
   /** Characters of names per chunk, see readInventoryChunkSize. */
   chunkSize: number;
+  /**
+   * Groups of up to this many entities are named in the overview too,
+   * defaults to DEFAULT_INVENTORY_INLINE_NAMES; 0: counts only.
+   */
+  inlineNames?: number;
   /** Embeds the texts (one request per embeddings batch). */
   embed: (texts: string[]) => Promise<number[][]>;
   /**
@@ -297,7 +333,12 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   const withDocs = entities.filter(
     e => e.metadata.annotations?.[TECHDOCS_REF_ANNOTATION],
   );
-  let inventory = deps.inventory ? buildInventory(entities) : [];
+  let inventory = deps.inventory
+    ? buildInventory(entities, {
+        inlineNames: deps.inventory.inlineNames,
+        chunkSize: deps.inventory.chunkSize || DEFAULT_INVENTORY_CHUNK_SIZE,
+      })
+    : [];
   const keepInventory = await keepStoredInventory(deps, hashes, inventory);
   if (keepInventory) {
     inventory = [];
