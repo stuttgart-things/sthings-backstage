@@ -1,3 +1,10 @@
+# [1.52.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.51.0...v1.52.0) (2026-12-05)
+
+
+### Features
+
+* **permission:** order-role "*" makes a template visible to every unlock role ([#317](https://github.com/stuttgart-things/sthings-backstage/issues/317)) ([d3c0169](https://github.com/stuttgart-things/sthings-backstage/commit/d3c0169095f8a0aa5a4f0d4c0a905f965d204448)), closes [#307](https://github.com/stuttgart-things/sthings-backstage/issues/307)
+
 # [1.51.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.50.0...v1.51.0) (2026-12-05)
 
 
