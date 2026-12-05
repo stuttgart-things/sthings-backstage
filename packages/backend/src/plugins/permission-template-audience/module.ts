@@ -7,6 +7,7 @@ import {
   AUDIENCE_ANNOTATION,
   AUDIENCE_DEVELOPERS,
   ORDER_ROLE_ANNOTATION,
+  ORDER_ROLE_ANY,
   DEFAULT_DEVELOPER_GROUPS,
   DEFAULT_PLATFORM_GROUPS,
   TemplateAudiencePolicy,
@@ -42,7 +43,8 @@ export default createBackendModule({
           ) ?? DEFAULT_DEVELOPER_GROUPS;
         logger.info(
           `Unlock roles (group:default/order-<what>) also see templates ` +
-            `annotated ${ORDER_ROLE_ANNOTATION}: order-<what>; the developer ` +
+            `annotated ${ORDER_ROLE_ANNOTATION}: order-<what>, and every ` +
+            `unlock role sees ${ORDER_ROLE_ANNOTATION}: ${ORDER_ROLE_ANY}; the developer ` +
             `templates only if they hold one of ${developerGroups.join(', ')}`,
         );
         policy.setPolicy(

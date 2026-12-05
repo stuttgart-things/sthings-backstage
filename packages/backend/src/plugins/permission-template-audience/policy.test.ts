@@ -15,6 +15,7 @@ import {
   AUDIENCE_ANNOTATION,
   AUDIENCE_DEVELOPERS,
   ORDER_ROLE_ANNOTATION,
+  ORDER_ROLE_ANY,
   TemplateAudiencePolicy,
 } from './policy';
 
@@ -124,7 +125,12 @@ describe('TemplateAudiencePolicy', () => {
         'group:default/order-service-repo',
       ];
       expect(await policy.handle(read, userOwning(...refs))).toEqual(
-        allowing(refs, unlocks('order-vm'), unlocks('order-service-repo')),
+        allowing(
+          refs,
+          unlocks('order-vm'),
+          unlocks('order-service-repo'),
+          unlocks(ORDER_ROLE_ANY),
+        ),
       );
     });
 
@@ -139,6 +145,7 @@ describe('TemplateAudiencePolicy', () => {
           ['user:default/u', 'group:default/guests', 'group:default/order-vm'],
           developerRule,
           unlocks('order-vm'),
+          unlocks(ORDER_ROLE_ANY),
         ),
       );
     });
@@ -165,7 +172,7 @@ describe('TemplateAudiencePolicy', () => {
         'group:default/order-vm',
       ];
       expect(await policy.handle(read, userOwning(...refs))).toEqual(
-        allowing(refs, unlocks('order-vm')),
+        allowing(refs, unlocks('order-vm'), unlocks(ORDER_ROLE_ANY)),
       );
     });
 
@@ -173,9 +180,18 @@ describe('TemplateAudiencePolicy', () => {
       const custom = new TemplateAudiencePolicy(undefined, [
         'group:default/devs',
       ]);
-      const refs = ['user:default/x', 'group:default/devs', 'group:default/order-a'];
+      const refs = [
+        'user:default/x',
+        'group:default/devs',
+        'group:default/order-a',
+      ];
       expect(await custom.handle(read, userOwning(...refs))).toEqual(
-        allowing(refs, developerRule, unlocks('order-a')),
+        allowing(
+          refs,
+          developerRule,
+          unlocks('order-a'),
+          unlocks(ORDER_ROLE_ANY),
+        ),
       );
     });
 
@@ -185,6 +201,108 @@ describe('TemplateAudiencePolicy', () => {
         allowing(refs, developerRule),
       );
     });
+  });
+
+  describe('template visibility by user', () => {
+    type Entity = {
+      kind: string;
+      metadata: { annotations?: Record<string, string> };
+      spec?: Record<string, unknown>;
+      relations?: { type: string; targetRef: string }[];
+    };
+
+    // Evaluates the conditions the policy returns against an entity, for the
+    // catalog rules it uses.
+    const matches = (criteria: any, entity: Entity): boolean => {
+      if ('allOf' in criteria) {
+        return criteria.allOf.every((c: any) => matches(c, entity));
+      }
+      if ('anyOf' in criteria) {
+        return criteria.anyOf.some((c: any) => matches(c, entity));
+      }
+      if ('not' in criteria) {
+        return !matches(criteria.not, entity);
+      }
+      const { rule, params } = criteria;
+      switch (rule) {
+        case 'IS_ENTITY_KIND':
+          return params.kinds
+            .map((k: string) => k.toLocaleLowerCase('en-US'))
+            .includes(entity.kind.toLocaleLowerCase('en-US'));
+        case 'HAS_ANNOTATION':
+          return (
+            entity.metadata.annotations?.[params.annotation] === params.value
+          );
+        case 'HAS_SPEC':
+          return entity.spec?.[params.key] === params.value;
+        case 'IS_ENTITY_OWNER':
+          return (entity.relations ?? []).some(
+            r => r.type === 'ownedBy' && params.claims.includes(r.targetRef),
+          );
+        default:
+          throw new Error(`unexpected rule ${rule}`);
+      }
+    };
+
+    const visible = async (refs: string[] | undefined, entity: Entity) => {
+      const decision = await policy.handle(
+        read,
+        refs ? userOwning(...refs) : undefined,
+      );
+      if (decision.result !== AuthorizeResult.CONDITIONAL) {
+        return decision.result === AuthorizeResult.ALLOW;
+      }
+      return matches(decision.conditions, entity);
+    };
+
+    const template = (annotations: Record<string, string>): Entity => ({
+      kind: 'Template',
+      metadata: { annotations },
+    });
+    const templates: Record<string, Entity> = {
+      'developer-only': template({
+        [AUDIENCE_ANNOTATION]: AUDIENCE_DEVELOPERS,
+      }),
+      'role-specific': template({ [ORDER_ROLE_ANNOTATION]: 'order-vm' }),
+      'other-role': template({ [ORDER_ROLE_ANNOTATION]: 'order-service-repo' }),
+      generic: template({
+        [AUDIENCE_ANNOTATION]: AUDIENCE_DEVELOPERS,
+        [ORDER_ROLE_ANNOTATION]: ORDER_ROLE_ANY,
+      }),
+      'platform-only': template({}),
+      'wildcard-only': template({ [ORDER_ROLE_ANNOTATION]: ORDER_ROLE_ANY }),
+      'list-not-wildcard': template({
+        [ORDER_ROLE_ANNOTATION]: 'order-vm,*',
+      }),
+    };
+    const users: Record<string, string[] | undefined> = {
+      developer: ['user:default/dev', 'group:default/guests'],
+      platform: ['user:default/p', 'group:default/platform-team'],
+      'order-role-only': ['user:default/o', 'group:default/order-vm'],
+      none: undefined,
+    };
+    // templates each user sees; every other template is hidden
+    const sees: Record<string, string[]> = {
+      developer: ['developer-only', 'generic'],
+      platform: Object.keys(templates),
+      'order-role-only': ['role-specific', 'generic', 'wildcard-only'],
+      none: ['developer-only', 'generic'],
+    };
+
+    it.each(
+      Object.keys(users).flatMap(user =>
+        Object.keys(templates).map(name => ({
+          user,
+          name,
+          expected: sees[user].includes(name),
+        })),
+      ),
+    )(
+      '$user sees $name template: $expected',
+      async ({ user, name, expected }) => {
+        expect(await visible(users[user], templates[name])).toBe(expected);
+      },
+    );
   });
 
   it('honours configured platform groups instead of the default', async () => {

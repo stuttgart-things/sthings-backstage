@@ -44,9 +44,16 @@ export const DEFAULT_PLATFORM_GROUPS = ['group:default/platform-team'];
  * `order-<what>`), the role that may order it. A user with only unlock roles
  * (no developer group) sees just the templates those roles unlock -- a test
  * user for one workflow sees exactly that workflow.
+ *
+ * The value {@link ORDER_ROLE_ANY} (`*`) unlocks a Template for every unlock
+ * role: any user holding at least one `order-<what>` group sees it. Only the
+ * exact value `*` -- no lists, no globs. It does not reach users without an
+ * unlock role; a generic template meant for developers too carries
+ * `audience: developers` as well.
  */
 export const ORDER_ROLE_ANNOTATION =
   'backstage.stuttgart-things.com/order-role';
+export const ORDER_ROLE_ANY = '*';
 export const ORDER_ROLE_GROUP_PREFIX = 'group:default/order-';
 
 /**
@@ -117,7 +124,8 @@ export const PLATFORM_ONLY_PREFIXES = [
  *
  * - `catalog.entity.read`: every entity except Templates without the audience
  *   annotation -- plus the Templates of their unlock roles; a user with
- *   those but without a developer group sees only them (see
+ *   those but without a developer group sees only them, and every holder of
+ *   an unlock role also sees the templates annotated `order-role: *` (see
  *   ORDER_ROLE_ANNOTATION) --
  *   and no orders (PRIVATE_RESOURCE_TYPES) but their own and their groups'.
  *   The Create page lists templates through the catalog, and the
@@ -190,6 +198,14 @@ export class TemplateAudiencePolicy implements PermissionPolicy {
             value: role,
           }),
         ),
+        ...(orderRoles.length > 0
+          ? [
+              catalogConditions.hasAnnotation({
+                annotation: ORDER_ROLE_ANNOTATION,
+                value: ORDER_ROLE_ANY,
+              }),
+            ]
+          : []),
       );
       const ownOrders = anyOf(
         catalogConditions.isEntityOwner({ claims: refs }),

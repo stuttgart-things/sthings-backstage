@@ -389,14 +389,13 @@ parameter field sets, so the template never names the token. The output
 shows the order and pull request links once they are known (a link without
 a URL is not shown) and the order's ID and phase.
 
-**Visibility:** `backstage.stuttgart-things.com/audience: developers`. The
-template itself grants nothing: the order service lists only the templates,
-parameters and clusters the user's roles allow, and checks the order again.
-It carries no `order-role` annotation, as that names a single role; a user
-with only unlock roles (`order-*` groups) and no developer group therefore
-does not see this generic template ([permissions.md](permissions.md)). This
-must be solved in the permission policy before the old order templates are
-removed (#292); it is tracked as a follow-up.
+**Visibility:** `backstage.stuttgart-things.com/audience: developers` and
+`backstage.stuttgart-things.com/order-role: "*"`. The template itself grants
+nothing: the order service lists only the templates, parameters and clusters
+the user's roles allow, and checks the order again. `audience: developers`
+opens it to developers; `order-role: "*"` opens it to every unlock role, so a
+user with only `order-*` groups and no developer group sees it too
+([permissions.md](permissions.md#unlock-roles)).
 
 A copy of the template, to be kept in step with backstage-resources:
 
@@ -417,9 +416,11 @@ metadata:
     # named on a template, see it). What a user may
     # actually order is decided by the order service from the user's roles:
     # the template list, the parameters and the clusters are already reduced
-    # per caller. An order-role annotation takes a single role, so it cannot
-    # unlock a generic template for every role.
+    # per caller.
     backstage.stuttgart-things.com/audience: developers
+    # Opens it to every unlock role too (order-* groups), also to users
+    # without a developer group.
+    backstage.stuttgart-things.com/order-role: "*"
   tags:
     - machinery
     - order
