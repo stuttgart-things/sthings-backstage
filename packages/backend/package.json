@@ -64,6 +64,7 @@
     "@roadiehq/rag-ai-storage-pgvector": "^3.1.0",
     "@roadiehq/scaffolder-backend-module-utils": "^4.0.0",
     "@stuttgart-things/backstage-plugin-catalog-backend-module-sthings-vms": "workspace:^",
+    "@stuttgart-things/backstage-plugin-sthings-common": "workspace:^",
     "app": "link:../app",
     "better-sqlite3": "^13.0.0",
     "express": "^4.22.0",

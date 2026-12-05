@@ -7,7 +7,12 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { MockConfigApi, TestApiProvider } from '@backstage/test-utils';
-import { configApiRef, SessionState } from '@backstage/core-plugin-api';
+import {
+  configApiRef,
+  identityApiRef,
+  SessionState,
+} from '@backstage/core-plugin-api';
+import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { oidcAuthApiRef } from '../../apis';
 import { machineryOrderApiRef, MachineryOrderApi } from './api';
 import { CatalogTemplate } from './effectiveSchema';
@@ -18,6 +23,7 @@ import {
   offeredTemplates,
 } from './MachineryOrderTemplatePicker';
 import {
+  clusterMode,
   clusterUnavailable,
   MachineryOrderClusterPicker,
   machineryOrderClusterValidation,
@@ -63,17 +69,32 @@ interface Setup {
   token?: jest.Mock;
   orderApi?: ReturnType<typeof api>;
   props?: Record<string, unknown>;
+  /** Ownership refs of the signed-in user; default: no platform group. */
+  ownership?: string[];
+  /** More config, e.g. permission.templateAudience. */
+  config?: Record<string, unknown>;
 }
 
 function renderField(Field: ComponentType<any>, setup: Setup = {}) {
   const getAccessToken = setup.token ?? jest.fn(async () => 'token-1');
   const orderApi = setup.orderApi ?? api();
   const onChange = jest.fn();
-  const config = new MockConfigApi(
-    'projectId' in setup && setup.projectId === undefined
+  const config = new MockConfigApi({
+    ...('projectId' in setup && setup.projectId === undefined
       ? {}
-      : { machineryOrder: { zitadelProjectId: setup.projectId ?? '123' } },
-  );
+      : { machineryOrder: { zitadelProjectId: setup.projectId ?? '123' } }),
+    ...setup.config,
+  });
+  const identity = {
+    getBackstageIdentity: jest.fn(async () => ({
+      type: 'user',
+      userEntityRef: 'user:default/someone',
+      ownershipEntityRefs: setup.ownership ?? [
+        'user:default/someone',
+        'group:default/developers',
+      ],
+    })),
+  };
   const props = {
     onChange,
     idSchema: { $id: 'root_field' },
@@ -86,6 +107,7 @@ function renderField(Field: ComponentType<any>, setup: Setup = {}) {
     <TestApiProvider
       apis={[
         [configApiRef, config],
+        [identityApiRef, identity as any],
         [oidcAuthApiRef, { getAccessToken } as any],
         [machineryOrderApiRef, orderApi],
       ]}
@@ -129,7 +151,7 @@ describe('offeredTemplates', () => {
 describe('validation', () => {
   it.each([
     [machineryOrderTemplateValidation, 'Select a template.'],
-    [machineryOrderClusterValidation, 'Select a management cluster.'],
+    [machineryOrderClusterValidation, 'No management cluster selected.'],
   ])('requires a value', async (validate, message) => {
     const addError = jest.fn();
     const ctx = {} as any;
@@ -521,6 +543,16 @@ describe('both pickers on one form', () => {
             configApiRef,
             new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
           ],
+          [
+            identityApiRef,
+            {
+              getBackstageIdentity: async () => ({
+                type: 'user',
+                userEntityRef: 'user:default/someone',
+                ownershipEntityRefs: ['user:default/someone'],
+              }),
+            } as any,
+          ],
           [oidcAuthApiRef, authApi as any],
           [machineryOrderApiRef, orderApi],
         ]}
@@ -551,5 +583,125 @@ describe('both pickers on one form', () => {
     expect(
       getAccessToken.mock.calls.filter(c => c[1]?.instantPopup),
     ).toHaveLength(1);
+  });
+});
+
+describe('MachineryOrderClusterPicker: placement by the order service', () => {
+  const PLACED = {
+    ...VM,
+    placement: {
+      managementCluster: 'mc-a',
+      reason: 'placementPriority 10, the highest of 1 ready management cluster',
+    },
+  };
+  const NO_CANDIDATE = {
+    ...VM,
+    placement: { reason: 'no management cluster accepts VM for your roles' },
+  };
+  const vm = { formContext: { formData: { template: 'vm' } } };
+  const placedApi = (t: CatalogTemplate) =>
+    api({ getTemplate: jest.fn(async () => t) });
+
+  it('clusterMode: picker without placement, else only for platform users', () => {
+    expect(clusterMode(VM, false)).toBe('pick');
+    expect(clusterMode(VM, undefined)).toBe('pick');
+    expect(clusterMode(PLACED, true)).toBe('pick');
+    expect(clusterMode(PLACED, false)).toBe('placed');
+    expect(clusterMode(PLACED, undefined)).toBeUndefined();
+  });
+
+  it('a platform user picks the cluster as before', async () => {
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(PLACED),
+      ownership: ['user:default/admin', 'group:default/platform-team'],
+      props: vm,
+    });
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+    openSelect();
+    expect(screen.getByRole('option', { name: /mc-a/ })).toBeInTheDocument();
+    await settle();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('reads the platform groups from config', async () => {
+    renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(PLACED),
+      ownership: ['user:default/admin', 'group:default/admins'],
+      config: {
+        permission: {
+          templateAudience: { platformGroups: ['group:default/admins'] },
+        },
+      },
+      props: vm,
+    });
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+  });
+
+  it('shows everyone else where the order goes, without a choice', async () => {
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(PLACED),
+      props: vm,
+    });
+    expect(await screen.findByText('mc-a')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Chosen by the order service: placementPriority 10, the highest of 1 ready management cluster',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+      ),
+    );
+  });
+
+  it('replaces a cluster picked before by the placement marker', async () => {
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(PLACED),
+      props: { ...vm, formData: 'mc-a' },
+    });
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+      ),
+    );
+  });
+
+  it('keeps the marker while the placement stays', async () => {
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(PLACED),
+      props: { ...vm, formData: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE },
+    });
+    expect(await screen.findByText('mc-a')).toBeInTheDocument();
+    await settle();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('shows the reason as an error and has no value without a candidate', async () => {
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(NO_CANDIDATE),
+      props: { ...vm, formData: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE },
+    });
+    expect(
+      await screen.findByText(
+        'no management cluster accepts VM for your roles',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(undefined));
+    expect(onChange).not.toHaveBeenCalledWith(
+      MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+    );
+  });
+
+  it('keeps the picker for everyone with an order service without placement', async () => {
+    const { onChange } = renderField(MachineryOrderClusterPicker, {
+      orderApi: placedApi(VM),
+      props: vm,
+    });
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+    await settle();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

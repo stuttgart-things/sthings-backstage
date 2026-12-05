@@ -10,6 +10,15 @@
  * cluster that is not ready stays in the list with `ready: false`; it is
  * shown disabled with the reason, as the service would refuse the order.
  *
+ * Only platform users (the permission policy's platform groups,
+ * usePlatformUser) pick the cluster. Everyone else sees where the order
+ * service would place the order (the template's `placement`), read-only;
+ * the value is then {@link MANAGEMENT_CLUSTER_PLACED_BY_SERVICE}, for which
+ * the action `machinery-order:create` sends no cluster. Without a candidate
+ * the field shows the service's reason and has no value, so the step is
+ * refused. An order service without `placement` (older versions): the
+ * picker for everyone, as before.
+ *
  * ui:options:
  *   templateField: the form field that holds the template name.
  *                  Default: "template".
@@ -31,11 +40,15 @@ import {
 } from '@material-ui/core';
 import { ChangeEvent, useEffect, useMemo, useRef } from 'react';
 import { useApi } from '@backstage/core-plugin-api';
+import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { machineryOrderApiRef } from './api';
-import { CatalogCluster } from './effectiveSchema';
+import { CatalogCluster, CatalogTemplate } from './effectiveSchema';
 import { OrderFieldStatus } from './OrderFieldStatus';
 import { useOrderData } from './useOrderData';
 import { useOrderToken } from './useOrderToken';
+import { usePlatformUser } from './usePlatformUser';
+
+export { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE };
 
 export interface ClusterPickerOptions {
   templateField?: string;
@@ -43,14 +56,37 @@ export interface ClusterPickerOptions {
 
 export const DEFAULT_TEMPLATE_FIELD = 'template';
 
+export const CLUSTER_MESSAGES = {
+  required: 'No management cluster selected.',
+  noCluster: 'No management cluster takes orders of this template.',
+  placedBy: (reason?: string) =>
+    reason
+      ? `Chosen by the order service: ${reason}`
+      : 'Chosen by the order service.',
+};
+
 export const machineryOrderClusterValidation: CustomFieldValidator<string> = (
   value,
   validation,
 ) => {
   if (typeof value !== 'string' || !value.trim()) {
-    validation.addError('Select a management cluster.');
+    validation.addError(CLUSTER_MESSAGES.required);
   }
 };
+
+/**
+ * How the field works for a template: `pick` (the picker), `placed` (the
+ * service places the order) or undefined while the identity is read.
+ * Without `placement` (an older order service) everyone picks.
+ */
+export function clusterMode(
+  template: Pick<CatalogTemplate, 'placement'>,
+  platformUser: boolean | undefined,
+): 'pick' | 'placed' | undefined {
+  if (!template.placement) return 'pick';
+  if (platformUser === undefined) return undefined;
+  return platformUser ? 'pick' : 'placed';
+}
 
 /** The cluster as the list shows it. */
 export const clusterLabel = (c: CatalogCluster) =>
@@ -80,6 +116,8 @@ export const MachineryOrderClusterPicker = ({
   const templateName =
     typeof picked === 'string' && picked.trim() ? picked : undefined;
 
+  const platformUser = usePlatformUser();
+
   const { result, retry } = useOrderData(order, templateName, token =>
     api.getTemplate(templateName as string, token),
   );
@@ -88,31 +126,50 @@ export const MachineryOrderClusterPicker = ({
       result.state === 'ready' ? (result.data.managementClusters ?? []) : [],
     [result],
   );
+  const mode =
+    result.state === 'ready'
+      ? clusterMode(result.data, platformUser)
+      : undefined;
+  const placement =
+    result.state === 'ready' ? result.data.placement : undefined;
+  const placedOn = placement?.managementCluster || undefined;
 
   // The template the value was picked (or loaded with the form) for. A
   // value is only valid for that template: when the template changes, it
   // is dropped at once, also when the read for the new template fails, so
   // the form cannot go on with a cluster of another template. While the
   // same template is loading or its read failed, the value stays.
+  // When the service places the order, the value is the placement marker
+  // while the template has a placement cluster, else empty.
   const valueTemplate = useRef(templateName);
   useEffect(() => {
+    const set = (v: string | undefined) => {
+      valueTemplate.current = templateName;
+      if (v !== (formData || undefined)) onChange(v as unknown as string);
+    };
     if (!formData) {
       valueTemplate.current = templateName;
+    } else if (!templateName || valueTemplate.current !== templateName) {
+      set(undefined);
       return;
     }
-    const clear = () => {
-      valueTemplate.current = templateName;
-      onChange(undefined as unknown as string);
-    };
-    if (!templateName || valueTemplate.current !== templateName) {
-      clear();
-    } else if (result.state === 'ready') {
-      // The template's list, as useOrderData returns results of the
-      // current template only.
+    // Results are of the current template only (useOrderData).
+    if (!templateName || result.state !== 'ready' || !mode) return;
+    if (mode === 'placed') {
+      set(placedOn ? MANAGEMENT_CLUSTER_PLACED_BY_SERVICE : undefined);
+    } else if (formData) {
       const c = clusters.find(x => x.name === formData);
-      if (!c || clusterUnavailable(c)) clear();
+      if (!c || clusterUnavailable(c)) set(undefined);
     }
-  }, [templateName, result.state, clusters, formData, onChange]);
+  }, [
+    templateName,
+    result.state,
+    mode,
+    placedOn,
+    clusters,
+    formData,
+    onChange,
+  ]);
 
   const label = schema.title || 'Management cluster';
   const id = idSchema?.$id;
@@ -128,23 +185,37 @@ export const MachineryOrderClusterPicker = ({
   if (order.status === 'signedIn' && !templateName) {
     return frame(<Typography>Select a template first.</Typography>);
   }
-  if (order.status !== 'signedIn' || result.state !== 'ready') {
+  if (order.status !== 'signedIn' || result.state !== 'ready' || !mode) {
     return frame(
       <OrderFieldStatus
         order={order}
-        result={result}
+        result={result.state === 'ready' ? { state: 'loading' } : result}
         retry={retry}
         loadingText="Loading management clusters..."
       />,
     );
   }
-  if (clusters.length === 0) {
+  if (mode === 'placed') {
+    if (!placedOn) {
+      return frame(
+        <Typography color="error">
+          {placement?.reason || CLUSTER_MESSAGES.noCluster}
+        </Typography>,
+        true,
+      );
+    }
+    const c = clusters.find(x => x.name === placedOn);
     return frame(
-      <Typography>
-        No management cluster takes orders of this template.
-      </Typography>,
-      true,
+      <>
+        <Typography id={id}>{c ? clusterLabel(c) : placedOn}</Typography>
+        <FormHelperText>
+          {CLUSTER_MESSAGES.placedBy(placement?.reason)}
+        </FormHelperText>
+      </>,
     );
+  }
+  if (clusters.length === 0) {
+    return frame(<Typography>{CLUSTER_MESSAGES.noCluster}</Typography>, true);
   }
 
   const selected = clusters.find(

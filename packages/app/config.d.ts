@@ -39,6 +39,18 @@ export interface Config {
       };
     }>;
   };
+  permission?: {
+    templateAudience?: {
+      /**
+       * The platform groups of the permission policy (entity refs; default
+       * DEFAULT_PLATFORM_GROUPS of plugins/sthings-common). The backend
+       * policy enforces them; the app reads them only to offer the
+       * management cluster picker to platform users (docs/machinery-order.md).
+       * @visibility frontend
+       */
+      platformGroups?: string[];
+    };
+  };
   /** machinery-order-service (#291, docs/machinery-order.md). */
   machineryOrder?: {
     /**

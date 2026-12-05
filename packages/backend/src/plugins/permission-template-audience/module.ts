@@ -3,6 +3,7 @@ import {
   coreServices,
 } from '@backstage/backend-plugin-api';
 import { policyExtensionPoint } from '@backstage/plugin-permission-node/alpha';
+import { PLATFORM_GROUPS_CONFIG } from '@stuttgart-things/backstage-plugin-sthings-common';
 import {
   AUDIENCE_ANNOTATION,
   AUDIENCE_DEVELOPERS,
@@ -26,9 +27,8 @@ export default createBackendModule({
       },
       async init({ policy, config, logger }) {
         const platformGroups =
-          config.getOptionalStringArray(
-            'permission.templateAudience.platformGroups',
-          ) ?? DEFAULT_PLATFORM_GROUPS;
+          config.getOptionalStringArray(PLATFORM_GROUPS_CONFIG) ??
+          DEFAULT_PLATFORM_GROUPS;
 
         logger.info(
           `Templates are visible to ${platformGroups.join(', ')}; everyone ` +
