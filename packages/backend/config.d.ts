@@ -50,6 +50,15 @@ export interface Config {
        * never named.
        */
       inventoryInlineNames?: number | string;
+      /**
+       * Tags (metadata.tags) that get their own inventory lists per kind and
+       * type, e.g. `[proxmox, vsphere]` for the platform entities run on, so
+       * "which VMs run on proxmox?" finds one document with all of them. A
+       * list, or a comma-separated string (RAG_INDEX_INVENTORY_TAGS). Unset
+       * or empty: no tag lists. Users are never listed; the overview also
+       * gets per-tag counts where they fit in its one chunk.
+       */
+      inventoryTags?: string[] | string;
     };
   };
   /** machinery-order-service (#291, docs/machinery-order.md). Unset = off. */

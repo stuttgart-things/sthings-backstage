@@ -270,6 +270,7 @@ ragAi:
     catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-50}
     inventory: ${RAG_INDEX_INVENTORY:-true}
     inventoryInlineNames: ${RAG_INDEX_INVENTORY_INLINE_NAMES:-10}
+    inventoryTags: ${RAG_INDEX_INVENTORY_TAGS:-} # e.g. proxmox,vsphere
 
 ai:
   supportedSources: ["catalog", "tech-docs"]
@@ -315,6 +316,7 @@ replicas, runs once per schedule.
 | `RAG_INDEX_CATALOG_BATCH_SIZE`     | `50`        | changed catalog entities per call, about one request per batch    |
 | `RAG_INDEX_INVENTORY`              | `true`      | `false` stops embedding the catalog inventory and removes it      |
 | `RAG_INDEX_INVENTORY_INLINE_NAMES` | `10`        | overview names the entities of groups up to this size; `0`: off   |
+| `RAG_INDEX_INVENTORY_TAGS`         | –           | comma-separated tags with their own lists, e.g. `proxmox,vsphere` |
 
 A run:
 
@@ -344,7 +346,18 @@ embeds synthetic inventory documents (`inventory.ts`), built from the catalog:
   part plus the kinds in it (`Part 2 of 3: Group, Resource`). Characters that structure
   the overview (`[ ] , :`) are removed from types,
 - one **list per kind and `spec.type`** (per kind when it has no types) with the entity
-  names (`namespace/name` outside `default`), sorted.
+  names (`namespace/name` outside `default`), sorted,
+- for each tag in `inventoryTags` (e.g. the platform entities run on: `proxmox,vsphere`),
+  one **list per kind, `spec.type` and tag** of the entities carrying that tag
+  (`metadata.tags`, case-insensitive), e.g. `Catalog inventory, count and complete
+  list of Resource entities of type vm with tag proxmox: 19 in total ...`, so "which
+  VMs run on proxmox?" does not depend on retrieving all VM chunks. Ids
+  `kind:<Kind>/type:<type>/tag:<tag>` (`kind:<Kind>/tag:<tag>` without types); Users
+  get none. The overview gets one line per tag, e.g. `Tag proxmox: 19 (Resource type
+  vm: 19)`, after the kind counts and before the names, only while it stays one chunk.
+  Lists of a tag that is no longer configured or no longer used are removed at the end
+  of the run. A configured tag costs one request per kind/type that uses it on the
+  first run, then only when its list changes.
 
 Every chunk starts with a header naming the group and its total, e.g.
 `Catalog inventory, count and complete list of Resource entities of type vm: 37 in total

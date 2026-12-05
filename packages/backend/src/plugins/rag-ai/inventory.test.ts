@@ -250,6 +250,136 @@ describe('buildInventory', () => {
   });
 });
 
+describe('buildInventory with tags', () => {
+  const tagged = (
+    kind: string,
+    name: string,
+    type: string | undefined,
+    tags: string[],
+  ): Entity => ({
+    ...entity(kind, name, type),
+    metadata: { name, namespace: 'default', tags },
+  });
+  const catalog = [
+    ...Array.from({ length: 5 }, (_, i) =>
+      tagged('Resource', `vm-a${i}`, 'vm', ['platform-a', 'linux']),
+    ),
+    tagged('Resource', 'vm-b0', 'vm', ['Platform-B']),
+    tagged('Resource', 'vm-x', 'vm', []),
+    tagged('Resource', 'cluster-a', 'cluster', ['platform-a']),
+    tagged('Resource', 'bucket-a', undefined, ['platform-a']),
+    tagged('System', 'core', undefined, ['platform-a']),
+    tagged('User', 'jane', undefined, ['platform-a']),
+    tagged('Location', 'loc', undefined, ['platform-a']),
+  ];
+  const build = (tags: string[], chunkSize = 1000) =>
+    buildInventory(catalog, { tags, chunkSize, inlineNames: 0 });
+
+  it('adds no tag lists without configured tags', () => {
+    expect(build([]).map(d => d.id)).toEqual([
+      INVENTORY_OVERVIEW,
+      'kind:Resource',
+      'kind:Resource/type:cluster',
+      'kind:Resource/type:vm',
+      'kind:System',
+    ]);
+  });
+
+  it('lists each kind and type per configured tag, never Users', () => {
+    const docs = build(['platform-b', ' PLATFORM-A ', 'unused']).slice(1);
+    expect(docs.map(d => [d.id, d.subject, d.total, d.items])).toEqual([
+      ['kind:Resource', 'Resource entities without type', 1, ['bucket-a']],
+      [
+        'kind:Resource/tag:platform-a',
+        'Resource entities without type with tag platform-a',
+        1,
+        ['bucket-a'],
+      ],
+      [
+        'kind:Resource/type:cluster',
+        'Resource entities of type cluster',
+        1,
+        ['cluster-a'],
+      ],
+      [
+        'kind:Resource/type:cluster/tag:platform-a',
+        'Resource entities of type cluster with tag platform-a',
+        1,
+        ['cluster-a'],
+      ],
+      [
+        'kind:Resource/type:vm',
+        'Resource entities of type vm',
+        7,
+        ['vm-a0', 'vm-a1', 'vm-a2', 'vm-a3', 'vm-a4', 'vm-b0', 'vm-x'],
+      ],
+      [
+        'kind:Resource/type:vm/tag:platform-a',
+        'Resource entities of type vm with tag platform-a',
+        5,
+        ['vm-a0', 'vm-a1', 'vm-a2', 'vm-a3', 'vm-a4'],
+      ],
+      [
+        'kind:Resource/type:vm/tag:platform-b',
+        'Resource entities of type vm with tag platform-b',
+        1,
+        ['vm-b0'],
+      ],
+      ['kind:System', 'System entities', 1, ['core']],
+      [
+        'kind:System/tag:platform-a',
+        'System entities with tag platform-a',
+        1,
+        ['core'],
+      ],
+    ]);
+  });
+
+  it('heads every chunk of a tag list with the tag and its total', () => {
+    const doc = build(['platform-a']).find(
+      d => d.id === 'kind:Resource/type:vm/tag:platform-a',
+    )!;
+    const chunks = inventoryChunks(doc, '2026-12-04', 12);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk).toMatch(
+        /^Catalog inventory, count and complete list of Resource entities of type vm with tag platform-a: 5 in total \(inventory last changed 2026-12-04\)\. Part \d of \d, items/,
+      );
+    }
+  });
+
+  it('adds the tag counts to the overview where they fit', () => {
+    const [overview] = build(['platform-a', 'platform-b']);
+    expect(overview.subject).toBe(
+      'number of catalog entities per kind and type (and per tag)',
+    );
+    expect(overview.items).toEqual([
+      'Resource: 9 (type cluster: 1, type vm: 7, without type: 1)',
+      'System: 1',
+      'User: 1',
+      'Tag platform-a: 8 (Resource without type: 1, Resource type cluster: 1, Resource type vm: 5, System: 1)',
+      'Tag platform-b: 1 (Resource type vm: 1)',
+    ]);
+    expect(overview.labels!.slice(-2)).toEqual([
+      'tag platform-a',
+      'tag platform-b',
+    ]);
+  });
+
+  it('never drops kind counts for tag counts', () => {
+    const counts = build([])[0];
+    const length = inventoryChunks(counts, '2026-12-04', 10000)[0].length;
+    // room for the kind counts, not for a tag line
+    const [overview] = build(['platform-a'], length + 20);
+    expect(overview.items).toEqual(counts.items);
+    expect(overview.subject).toBe(counts.subject);
+    // the tag lists are there anyway
+    expect(build(['platform-a'], length + 20).map(d => d.id)).toContain(
+      'kind:Resource/type:vm/tag:platform-a',
+    );
+  });
+});
+
 describe('inventoryChunks', () => {
   const vmDoc = () =>
     buildInventory(vms(37)).find(d => d.id === 'kind:Resource/type:vm')!;

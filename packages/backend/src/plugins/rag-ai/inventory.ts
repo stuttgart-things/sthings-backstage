@@ -31,6 +31,13 @@ export type InventoryOptions = {
    * stays within one chunk. The counts are always there.
    */
   chunkSize?: number;
+  /**
+   * Tags (metadata.tags) that get their own lists per kind and type, e.g.
+   * the platform an entity runs on, so "which VMs run on X" finds one
+   * document with all of them (ragAi.indexing.inventoryTags). Never for
+   * count-only kinds (Users).
+   */
+  tags?: string[];
 };
 
 /**
@@ -73,18 +80,22 @@ export type InventoryDoc = {
 };
 
 /**
- * spec.type on one line and in lower case, without the characters that
- * structure the overview (`[ ] , :`); '' when there is none.
+ * A type or tag on one line and in lower case, without the characters that
+ * structure the overview (`[ ] , :`); '' for anything but a string.
  */
-function typeOf(entity: Entity): string {
-  const type = entity.spec?.type;
-  return typeof type === 'string'
-    ? type
+export function inventoryLabel(value: unknown): string {
+  return typeof value === 'string'
+    ? value
         .replace(/[[\],:]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .toLowerCase()
     : '';
+}
+
+/** spec.type as an inventory label, '' when there is none. */
+function typeOf(entity: Entity): string {
+  return inventoryLabel(entity.spec?.type);
 }
 
 /** `name`, or `namespace/name` outside the default namespace. */
@@ -102,16 +113,23 @@ const byText = (a: string, b: string) => a.localeCompare(b, 'en');
 
 /**
  * The inventory documents of a catalog: one overview with the counts per kind
- * and type, and one list per kind and spec.type (kinds without types: per
- * kind). Sorted, so the same catalog gives the same documents.
+ * and type, one list per kind and spec.type (kinds without types: per kind)
+ * and, for each wanted tag, one list per kind and type with that tag. Sorted,
+ * so the same catalog gives the same documents.
  */
 export function buildInventory(
   entities: Entity[],
   {
     inlineNames = DEFAULT_INVENTORY_INLINE_NAMES,
     chunkSize = DEFAULT_INVENTORY_CHUNK_SIZE,
+    tags = [],
   }: InventoryOptions = {},
 ): InventoryDoc[] {
+  const wanted = [...new Set(tags.map(inventoryLabel).filter(Boolean))].sort(
+    byText,
+  );
+  // kind (lower case) -> type -> tag -> names, for the wanted tags
+  const tagged = new Map<string, Map<string, Map<string, string[]>>>();
   // kind (lower case) -> type -> names. Kinds and types are matched
   // case-insensitively; a kind is spelled as its first spelling in sort
   // order, so the documents do not depend on the catalog order.
@@ -133,6 +151,22 @@ export function buildInventory(
     const { types } = kinds.get(lower)!;
     const type = typeOf(entity);
     types.set(type, [...(types.get(type) ?? []), shortRef(entity)]);
+    const entityTags = new Set(
+      (Array.isArray(entity.metadata.tags) ? entity.metadata.tags : []).map(
+        inventoryLabel,
+      ),
+    );
+    for (const tag of wanted.filter(t => entityTags.has(t))) {
+      if (!tagged.has(lower)) {
+        tagged.set(lower, new Map());
+      }
+      const byType = tagged.get(lower)!;
+      if (!byType.has(type)) {
+        byType.set(type, new Map());
+      }
+      const byTag = byType.get(type)!;
+      byTag.set(tag, [...(byTag.get(tag) ?? []), shortRef(entity)]);
+    }
   }
 
   type Group = { kind: string; label: string; names: string[] };
@@ -144,6 +178,8 @@ export function buildInventory(
   };
   const docs: InventoryDoc[] = [];
   const lines: KindLine[] = [];
+  // tag -> [`<Kind>[ type <t>| without type]`, count] per group with the tag
+  const tagCounts = new Map<string, [string, number][]>();
   let total = 0;
   for (const lower of [...kinds.keys()].sort(byText)) {
     const { kind, types } = kinds.get(lower)!;
@@ -173,15 +209,34 @@ export function buildInventory(
     }
     for (const type of typeNames) {
       const names = types.get(type)!;
+      const id = type ? `kind:${kind}/type:${type}` : `kind:${kind}`;
+      const without = typed.length ? ' without type' : '';
+      const subject = type
+        ? `${kind} entities of type ${type}`
+        : `${kind} entities${without}`;
       docs.push({
-        id: type ? `kind:${kind}/type:${type}` : `kind:${kind}`,
-        subject: type
-          ? `${kind} entities of type ${type}`
-          : `${kind} entities${typed.length ? ' without type' : ''}`,
+        id,
+        subject,
         total: names.length,
         items: names,
         separator: ', ',
       });
+      for (const [tag, tagNames] of [
+        ...(tagged.get(lower)?.get(type) ?? new Map<string, string[]>()),
+      ].sort(([a], [b]) => byText(a, b))) {
+        tagNames.sort(byText);
+        docs.push({
+          id: `${id}/tag:${tag}`,
+          subject: `${subject} with tag ${tag}`,
+          total: tagNames.length,
+          items: tagNames,
+          separator: ', ',
+        });
+        tagCounts.set(tag, [
+          ...(tagCounts.get(tag) ?? []),
+          [`${kind}${type ? ` type ${type}` : without}`, tagNames.length],
+        ]);
+      }
     }
   }
   if (lines.length === 0) {
@@ -189,6 +244,8 @@ export function buildInventory(
   }
 
   const named = new Set<Group>();
+  // Per-tag counts, added only where the overview stays one chunk.
+  const tagLines: [string, string][] = [];
   const part = (g: Group) =>
     `${g.label ? `${g.label}: ` : ''}${g.names.length}${
       named.has(g) ? ` [${g.names.join(', ')}]` : ''
@@ -196,23 +253,42 @@ export function buildInventory(
   const overview = (): InventoryDoc => ({
     id: INVENTORY_OVERVIEW,
     subject: `number of catalog entities per kind and type${
+      tagLines.length ? ' (and per tag)' : ''
+    }${
       inlineNames > 0
         ? `, with the names of groups of up to ${inlineNames} in brackets where they fit`
         : ''
     }`,
     total,
-    items: lines.map(l =>
-      l.typed
-        ? `${l.kind}: ${l.count} (${l.groups.map(part).join(', ')})`
-        : `${l.kind}: ${part(l.groups[0])}`,
-    ),
-    labels: lines.map(l => l.kind),
+    items: [
+      ...lines.map(l =>
+        l.typed
+          ? `${l.kind}: ${l.count} (${l.groups.map(part).join(', ')})`
+          : `${l.kind}: ${part(l.groups[0])}`,
+      ),
+      ...tagLines.map(([, line]) => line),
+    ],
+    labels: [...lines.map(l => l.kind), ...tagLines.map(([label]) => label)],
     separator: '\n',
   });
   // Names of the smallest groups first, while the overview stays one chunk.
   const fits = () =>
     inventoryChunks(overview(), DATE_PLACEHOLDER, Infinity)[0].length <=
     chunkSize;
+  // Kind counts always; then the tag counts; then names.
+  for (const tag of wanted) {
+    const counts = tagCounts.get(tag);
+    if (!counts) {
+      continue;
+    }
+    const n = counts.reduce((sum, [, count]) => sum + count, 0);
+    const per = counts.map(([group, count]) => `${group}: ${count}`);
+    tagLines.push([`tag ${tag}`, `Tag ${tag}: ${n} (${per.join(', ')})`]);
+    if (!fits()) {
+      tagLines.pop();
+      break;
+    }
+  }
   const candidates = lines
     .filter(l => !COUNT_ONLY_KINDS.has(l.kind.toLowerCase()))
     .flatMap(l => l.groups)

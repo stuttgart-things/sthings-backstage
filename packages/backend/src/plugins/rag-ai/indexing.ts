@@ -17,6 +17,7 @@ import {
   DEFAULT_INVENTORY_INLINE_NAMES,
   INVENTORY_OVERVIEW,
   InventoryDoc,
+  inventoryLabel,
   inventoryChunks,
   inventoryHashContent,
 } from './inventory';
@@ -49,7 +50,30 @@ export type RagAiIndexingOptions = {
   inventory: boolean;
   /** Groups of up to this many entities are named in the overview; 0: off. */
   inventoryInlineNames: number;
+  /** Tags with their own inventory lists per kind and type; [] = none. */
+  inventoryTags: string[];
 };
+
+/**
+ * ragAi.indexing.inventoryTags: a list, or a comma-separated string (as an
+ * env variable gives it). Lower case, without blanks and duplicates.
+ */
+function readTags(indexing: Config | undefined): string[] {
+  if (!indexing?.has('inventoryTags')) {
+    return [];
+  }
+  let raw: string[] = [];
+  try {
+    raw = indexing.getOptionalStringArray('inventoryTags') ?? [];
+  } catch {
+    try {
+      raw = (indexing.getOptionalString('inventoryTags') ?? '').split(',');
+    } catch {
+      // an empty string (unset env variable): no tags
+    }
+  }
+  return [...new Set(raw.map(inventoryLabel).filter(Boolean))];
+}
 
 /**
  * An integer option of ragAi.indexing (also given as an env string), the
@@ -106,6 +130,7 @@ export function readIndexingOptions(
       DEFAULT_INVENTORY_INLINE_NAMES,
       logger,
     ),
+    inventoryTags: readTags(indexing),
   };
 }
 
@@ -192,6 +217,8 @@ export type InventoryStore = {
    * defaults to DEFAULT_INVENTORY_INLINE_NAMES; 0: counts only.
    */
   inlineNames?: number;
+  /** Tags with their own lists per kind and type, see readIndexingOptions. */
+  tags?: string[];
   /** Embeds the texts (one request per embeddings batch). */
   embed: (texts: string[]) => Promise<number[][]>;
   /**
@@ -336,6 +363,7 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   let inventory = deps.inventory
     ? buildInventory(entities, {
         inlineNames: deps.inventory.inlineNames,
+        tags: deps.inventory.tags,
         chunkSize: deps.inventory.chunkSize || DEFAULT_INVENTORY_CHUNK_SIZE,
       })
     : [];
