@@ -22,6 +22,7 @@ describe('readIndexingOptions', () => {
       schedule: DEFAULT_INDEX_SCHEDULE,
       catalogBatchSize: DEFAULT_CATALOG_BATCH_SIZE,
       inventory: true,
+      inventoryInlineNames: 10,
     });
   });
 
@@ -35,6 +36,7 @@ describe('readIndexingOptions', () => {
               schedule: ' 0 4 * * 0 ',
               catalogBatchSize: '5',
               inventory: 'false',
+              inventoryInlineNames: '0',
             },
           },
         }),
@@ -44,8 +46,25 @@ describe('readIndexingOptions', () => {
       schedule: '0 4 * * 0',
       catalogBatchSize: 5,
       inventory: false,
+      inventoryInlineNames: 0,
     });
   });
+
+  it.each([-1, 2.5, 'abc', ''])(
+    'falls back from inventoryInlineNames %p with a warning',
+    inventoryInlineNames => {
+      const warn = jest.fn();
+      expect(
+        readIndexingOptions(
+          new ConfigReader({ ragAi: { indexing: { inventoryInlineNames } } }),
+          { warn } as unknown as LoggerService,
+        ).inventoryInlineNames,
+      ).toBe(10);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('must be an integer >= 0'),
+      );
+    },
+  );
 
   it.each([0, -3, 2.5, 'abc', ''])(
     'falls back from catalogBatchSize %p with a warning',
@@ -504,7 +523,7 @@ describe('runIndexing with the catalog inventory', () => {
     ]);
     expect(result.inventory).toBe(3);
     expect(rows().map(r => r.content)).toEqual([
-      'Catalog inventory overview, number of catalog entities per kind and type: 4 entities in total (inventory last changed 2026-12-04).\nComponent: 2\nSystem: 2',
+      'Catalog inventory overview, number of catalog entities per kind and type, with the names of groups of up to 10 in brackets: 4 entities in total (inventory last changed 2026-12-04).\nComponent: 2 [broken, flux]\nSystem: 2 [core, platform]',
       'Catalog inventory, count and complete list of Component entities: 2 in total (inventory last changed 2026-12-04).\nbroken, flux',
       'Catalog inventory, count and complete list of System entities: 2 in total (inventory last changed 2026-12-04).\ncore, platform',
     ]);
@@ -553,9 +572,30 @@ describe('runIndexing with the catalog inventory', () => {
     expect(replacedIds(replace)).toEqual(['overview', 'kind:System']);
     expect(rows().map(r => r.content.split('\n')[0])).toEqual([
       'Catalog inventory, count and complete list of Component entities: 2 in total (inventory last changed 2026-12-04).',
-      'Catalog inventory overview, number of catalog entities per kind and type: 5 entities in total (inventory last changed 2026-12-05).',
+      'Catalog inventory overview, number of catalog entities per kind and type, with the names of groups of up to 10 in brackets: 5 entities in total (inventory last changed 2026-12-05).',
       'Catalog inventory, count and complete list of System entities: 3 in total (inventory last changed 2026-12-05).',
     ]);
+  });
+
+  it('names small groups in the overview as configured', async () => {
+    const { deps, replace, setEntities, rows } = inventorySetup();
+    await runIndexing({
+      ...deps,
+      inventory: { ...deps.inventory!, inlineNames: 0 },
+    });
+    expect(rows()[0].content).toContain('\nComponent: 2\nSystem: 2');
+
+    // a rename in a small group re-embeds the overview (default 10 names)
+    replace.mockClear();
+    setEntities([
+      ...initialEntities().filter(e => e.metadata.name !== 'core'),
+      entity('System', 'base'),
+    ]);
+    await runIndexing(deps);
+    expect(replacedIds(replace)).toEqual(['overview', 'kind:System']);
+    expect(
+      rows().find(r => r.metadata.inventory === 'overview')!.content,
+    ).toContain('\nSystem: 2 [base, platform]');
   });
 
   it('removes the document of a kind that is gone', async () => {

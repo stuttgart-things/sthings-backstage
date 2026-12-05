@@ -38,7 +38,7 @@ describe('buildInventory', () => {
   ];
 
   it('counts per kind and type in the overview, without Locations', () => {
-    const [overview] = buildInventory(catalog);
+    const [overview] = buildInventory(catalog, { inlineNames: 0 });
     expect(overview).toEqual({
       id: INVENTORY_OVERVIEW,
       subject: 'number of catalog entities per kind and type',
@@ -86,6 +86,34 @@ describe('buildInventory', () => {
     ]);
   });
 
+  it('names the entities of small groups in the overview, never Users', () => {
+    const [overview] = buildInventory(catalog, { inlineNames: 2 });
+    expect(overview.subject).toBe(
+      'number of catalog entities per kind and type, with the names of groups of up to 2 in brackets',
+    );
+    expect(overview.items).toEqual([
+      'Component: 2 (type service: 2 [b-service, team-a/a-service])',
+      'Group: 1 (type team: 1 [team-a])',
+      // vm has 3 > 2: counted only
+      'Resource: 5 (type cluster: 1 [example-cluster], type vm: 3, without type: 1 [example-bucket])',
+      'System: 1 [platform]',
+      'User: 2',
+    ]);
+  });
+
+  it('leaves out names that would make an overview line too long', () => {
+    const [overview] = buildInventory(
+      [
+        entity('Resource', 'a-long-name-1', 'a'),
+        entity('Resource', 'a-long-name-2', 'a'),
+        entity('Resource', 'b', 'b'),
+      ],
+      { maxLine: 50 },
+    );
+    // [a-long-name-1, a-long-name-2] does not fit, [b] still does
+    expect(overview.items).toEqual(['Resource: 3 (type a: 2, type b: 1 [b])']);
+  });
+
   it('does not depend on the catalog order', () => {
     expect(buildInventory([...catalog].reverse())).toEqual(
       buildInventory(catalog),
@@ -106,7 +134,10 @@ describe('buildInventory', () => {
     ];
     for (const entities of [mixed, [...mixed].reverse()]) {
       expect(buildInventory(entities).map(d => [d.id, d.items])).toEqual([
-        [INVENTORY_OVERVIEW, ['Overview: 1', 'Resource: 2 (type vm: 2)']],
+        [
+          INVENTORY_OVERVIEW,
+          ['Overview: 1 [x]', 'Resource: 2 (type vm: 2 [a, b])'],
+        ],
         // a kind named "overview" does not collide with the overview
         ['kind:Overview', ['x']],
         ['kind:Resource/type:vm', ['a', 'b']],
@@ -126,8 +157,35 @@ describe('inventoryChunks', () => {
   it('fits a short list in one chunk', () => {
     const [overview] = buildInventory(vms(2));
     expect(inventoryChunks(overview, '2026-12-04', 1000)).toEqual([
-      'Catalog inventory overview, number of catalog entities per kind and type: 2 entities in total (inventory last changed 2026-12-04).\nResource: 2 (type vm: 2)',
+      'Catalog inventory overview, number of catalog entities per kind and type, with the names of groups of up to 10 in brackets: 2 entities in total (inventory last changed 2026-12-04).\nResource: 2 (type vm: 2 [example-vm-00, example-vm-01])',
     ]);
+  });
+
+  it('splits a long overview with the same header on every part', () => {
+    const kinds = ['API', 'Component', 'Domain', 'Resource', 'System'];
+    const [overview] = buildInventory(
+      kinds.flatMap(kind => [
+        entity(kind, `${kind.toLowerCase()}-one`),
+        entity(kind, `${kind.toLowerCase()}-two`),
+      ]),
+      { maxLine: 60 },
+    );
+    const chunks = inventoryChunks(overview, '2026-12-04', 60);
+    expect(chunks.length).toBeGreaterThan(1);
+    const lines: string[] = [];
+    for (const [i, chunk] of chunks.entries()) {
+      const [header, ...body] = chunk.split('\n');
+      expect(header).toMatch(
+        new RegExp(
+          `^Catalog inventory overview, .*: 10 entities in total \\(inventory last changed 2026-12-04\\)\\. Part ${
+            i + 1
+          } of ${chunks.length}, items \\d+-\\d+:$`,
+        ),
+      );
+      lines.push(...body);
+    }
+    expect(lines).toEqual(overview.items);
+    expect(lines[0]).toBe('API: 2 [api-one, api-two]');
   });
 
   it('names the group and the total on every chunk', () => {

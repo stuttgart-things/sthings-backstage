@@ -257,6 +257,9 @@ ragAi:
     # Catalog inventory documents (count and names per kind and type), so
     # "how many VMs" is not answered from the few chunks a question gets.
     inventory: ${RAG_INDEX_INVENTORY:-true}
+    # The overview also names the entities of kind/type groups up to this
+    # size (0: counts only).
+    inventoryInlineNames: ${RAG_INDEX_INVENTORY_INLINE_NAMES:-10}
 
 ai:
   supportedSources: ['catalog', 'tech-docs']

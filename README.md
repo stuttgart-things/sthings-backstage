@@ -269,6 +269,7 @@ ragAi:
     schedule: ${RAG_INDEX_SCHEDULE:-0 3 * * *}
     catalogBatchSize: ${RAG_INDEX_CATALOG_BATCH_SIZE:-50}
     inventory: ${RAG_INDEX_INVENTORY:-true}
+    inventoryInlineNames: ${RAG_INDEX_INVENTORY_INLINE_NAMES:-10}
 
 ai:
   supportedSources: ["catalog", "tech-docs"]
@@ -307,12 +308,13 @@ The `llm` module re-indexes catalog and TechDocs on a schedule (Backstage schedu
 `packages/backend/src/plugins/rag-ai/indexing.ts`). It needs no token and, with several
 replicas, runs once per schedule.
 
-| Variable                       | Default     | Description                                                       |
-| ------------------------------ | ----------- | ----------------------------------------------------------------- |
-| `RAG_INDEX_ENABLED`            | `true`      | `false` turns the scheduled indexing off (RAG-AI itself stays on) |
-| `RAG_INDEX_SCHEDULE`           | `0 3 * * *` | crontab, pod time zone (usually UTC)                              |
-| `RAG_INDEX_CATALOG_BATCH_SIZE` | `50`        | changed catalog entities per call, about one request per batch    |
-| `RAG_INDEX_INVENTORY`          | `true`      | `false` stops embedding the catalog inventory and removes it      |
+| Variable                           | Default     | Description                                                       |
+| ---------------------------------- | ----------- | ----------------------------------------------------------------- |
+| `RAG_INDEX_ENABLED`                | `true`      | `false` turns the scheduled indexing off (RAG-AI itself stays on) |
+| `RAG_INDEX_SCHEDULE`               | `0 3 * * *` | crontab, pod time zone (usually UTC)                              |
+| `RAG_INDEX_CATALOG_BATCH_SIZE`     | `50`        | changed catalog entities per call, about one request per batch    |
+| `RAG_INDEX_INVENTORY`              | `true`      | `false` stops embedding the catalog inventory and removes it      |
+| `RAG_INDEX_INVENTORY_INLINE_NAMES` | `10`        | overview names the entities of groups up to this size; `0`: off   |
 
 A run:
 
@@ -331,8 +333,13 @@ A question gets only `RAG_CONTEXT_CHUNKS` chunks, so "how many VMs do we have, w
 are they?" would be answered from a handful of entity chunks. The run therefore also
 embeds synthetic inventory documents (`inventory.ts`), built from the catalog:
 
-- an **overview** with the number of entities per kind and `spec.type`, e.g.
-  `Resource: 40 (type cluster: 3, type vm: 37)`,
+- an **overview** with the number of entities per kind and `spec.type`, and the names
+  of every group of up to `inventoryInlineNames` entities (default 10), e.g.
+  `Resource: 40 (type cluster: 3 [a, b, c], type vm: 37)`. A question like "which
+  groups?" then gets all small groups from the one overview chunk, even when their own
+  list chunks are not among the retrieved ones. Users are never named. Names that
+  would make a kind's line longer than `chunkSize` are left out (the counts stay); a
+  long overview is split like the lists, with the same header on every part,
 - one **list per kind and `spec.type`** (per kind when it has no types) with the entity
   names (`namespace/name` outside `default`), sorted.
 

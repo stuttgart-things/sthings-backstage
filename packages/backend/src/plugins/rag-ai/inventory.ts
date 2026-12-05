@@ -4,13 +4,33 @@ import { Entity } from '@backstage/catalog-model';
  * Version of the inventory text built here; part of each inventory
  * document's hash, so changing the format re-embeds only the inventory.
  */
-export const INVENTORY_FORMAT_VERSION = 2;
+export const INVENTORY_FORMAT_VERSION = 3;
 
 /** Id of the document with the counts of all kinds and types. */
 export const INVENTORY_OVERVIEW = 'overview';
 
 /** Same default as Roadie's text splitter (ai.embeddings.chunkSize). */
 export const DEFAULT_INVENTORY_CHUNK_SIZE = 1000;
+
+/**
+ * Groups of up to this many entities are also named in the overview
+ * (ragAi.indexing.inventoryInlineNames).
+ */
+export const DEFAULT_INVENTORY_INLINE_NAMES = 10;
+
+export type InventoryOptions = {
+  /**
+   * Name the entities of each kind/type group of up to this many entities
+   * in the overview too, so one retrieved overview chunk answers "which"
+   * for small groups; 0: counts only. Never for count-only kinds (Users).
+   */
+  inlineNames?: number;
+  /**
+   * Longest overview line (one per kind) in characters, normally the chunk
+   * size: names that would make a line longer are left out, the counts stay.
+   */
+  maxLine?: number;
+};
 
 /**
  * Locations are catalog plumbing (where entities are read from): nobody
@@ -69,7 +89,13 @@ const byText = (a: string, b: string) => a.localeCompare(b, 'en');
  * and type, and one list per kind and spec.type (kinds without types: per
  * kind). Sorted, so the same catalog gives the same documents.
  */
-export function buildInventory(entities: Entity[]): InventoryDoc[] {
+export function buildInventory(
+  entities: Entity[],
+  {
+    inlineNames = DEFAULT_INVENTORY_INLINE_NAMES,
+    maxLine = DEFAULT_INVENTORY_CHUNK_SIZE,
+  }: InventoryOptions = {},
+): InventoryDoc[] {
   // kind (lower case) -> type -> names. Kinds and types are matched
   // case-insensitively; a kind is spelled as its first spelling in sort
   // order, so the documents do not depend on the catalog order.
@@ -101,25 +127,49 @@ export function buildInventory(entities: Entity[]): InventoryDoc[] {
     const typeNames = [...types.keys()].sort(byText);
     const count = typeNames.reduce((n, t) => n + types.get(t)!.length, 0);
     total += count;
-    const perType = typeNames
-      .filter(Boolean)
-      .map(t => `type ${t}: ${types.get(t)!.length}`);
-    if (perType.length > 0 && types.has('')) {
-      perType.push(`without type: ${types.get('')!.length}`);
+    for (const names of types.values()) {
+      names.sort(byText);
     }
-    overview.push(
-      `${kind}: ${count}${perType.length ? ` (${perType.join(', ')})` : ''}`,
-    );
+    const typed = typeNames.filter(Boolean);
+    // [label, names] per group; the untyped group last.
+    const groups: [string, string[]][] = typed.map(t => [
+      `type ${t}`,
+      types.get(t)!,
+    ]);
+    if (types.has('')) {
+      groups.push([typed.length ? 'without type' : '', types.get('')!]);
+    }
+    const named = new Set<string[]>();
+    const line = () => {
+      const part = ([label, names]: [string, string[]]) =>
+        `${label ? `${label}: ` : ''}${names.length}${
+          named.has(names) ? ` [${names.join(', ')}]` : ''
+        }`;
+      return typed.length
+        ? `${kind}: ${count} (${groups.map(part).join(', ')})`
+        : `${kind}: ${part(groups[0])}`;
+    };
+    if (!COUNT_ONLY_KINDS.has(lower)) {
+      for (const [, names] of groups) {
+        if (names.length <= inlineNames) {
+          named.add(names);
+          if (line().length > maxLine) {
+            named.delete(names);
+          }
+        }
+      }
+    }
+    overview.push(line());
     if (COUNT_ONLY_KINDS.has(lower)) {
       continue;
     }
     for (const type of typeNames) {
-      const names = types.get(type)!.sort(byText);
+      const names = types.get(type)!;
       docs.push({
         id: type ? `kind:${kind}/type:${type}` : `kind:${kind}`,
         subject: type
           ? `${kind} entities of type ${type}`
-          : `${kind} entities${perType.length ? ' without type' : ''}`,
+          : `${kind} entities${typed.length ? ' without type' : ''}`,
         total: names.length,
         items: names,
         separator: ', ',
@@ -132,7 +182,11 @@ export function buildInventory(entities: Entity[]): InventoryDoc[] {
   return [
     {
       id: INVENTORY_OVERVIEW,
-      subject: 'number of catalog entities per kind and type',
+      subject: `number of catalog entities per kind and type${
+        inlineNames > 0
+          ? `, with the names of groups of up to ${inlineNames} in brackets`
+          : ''
+      }`,
       total,
       items: overview,
       separator: '\n',
