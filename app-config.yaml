@@ -257,6 +257,20 @@ ragAi:
     # Catalog inventory documents (count and names per kind and type), so
     # "how many VMs" is not answered from the few chunks a question gets.
     inventory: ${RAG_INDEX_INVENTORY:-true}
+  # Suggested questions as chips in the "Ask AI" dialog (README "Pinned
+  # questions"). A click asks the question live; `link` is shown next to the
+  # answer. Empty: no chips. Set per instance, e.g. in app-config.<env>.yaml:
+  #   pinnedQuestions:
+  #     - question: How many VMs are in the catalog?
+  #       link:
+  #         title: All VMs in the catalog
+  #         url: /catalog?filters[kind]=resource&filters[type]=vm
+  #     - question: Which templates can I use to order a VM?
+  #       link:
+  #         title: Create...
+  #         url: /create
+  #     - question: Who owns the developer portal?
+  pinnedQuestions: []
 
 ai:
   supportedSources: ['catalog', 'tech-docs']

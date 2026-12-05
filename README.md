@@ -184,7 +184,7 @@ main Backstage database needs no pgvector. **Off by default**: without
 | Backend plugin | `@roadiehq/rag-ai-backend`                                                            | pluginId **`rag-ai`**, routes under `/api/rag-ai`                                                                              |
 | Backend module | `packages/backend/src/plugins/rag-ai/module.ts`                                       | module `llm`: pgvector store, OpenAI-compatible embeddings, default retrieval pipeline, `ChatOpenAI` with OpenRouter fallbacks |
 | Feature loader | `packages/backend/src/plugins/rag-ai/index.ts`                                        | loads plugin and module only when `ragAi.enabled` is true                                                                      |
-| Frontend       | `@roadiehq/rag-ai` → `SidebarRagModal` in `packages/app/src/components/Root/Root.tsx` | "Ask AI" sidebar entry and `ctrl+,`, shown only when `ragAi.enabled` is true                                                   |
+| Frontend       | `packages/app/src/components/askAi` on Roadie's `ragAiApiRef`                         | "Ask AI" sidebar entry, `ctrl+,` and [pinned questions](#pinned-questions), only when `ragAi.enabled` is true                  |
 
 ### Environment variables
 
@@ -289,7 +289,45 @@ ai:
       amount: ${RAG_CONTEXT_CHUNKS:-6}
 ```
 
-Only `ragAi.enabled` reaches the frontend; the key is marked `@visibility secret`.
+Only `ragAi.enabled` and `ragAi.pinnedQuestions` reach the frontend; `ragAi.llm.apiKey`
+is marked `@visibility secret`.
+
+### Pinned questions
+
+The "Ask AI" dialog can show suggested questions as chips above the question box.
+A click puts the question into the box and asks it like a typed one (live, with the
+selected source; nothing is cached). An optional `link` appears next to the answer,
+e.g. a filtered catalog page that shows the full list behind a "how many" answer.
+
+```yaml
+ragAi:
+  pinnedQuestions:
+    - question: How many VMs are in the catalog?
+      link:
+        title: All VMs in the catalog
+        url: /catalog?filters[kind]=resource&filters[type]=vm
+    - question: Which templates can I use to order a VM?
+      link:
+        title: Create...
+        url: /create
+    - question: Who owns the developer portal?
+```
+
+| Key        | Required | Meaning                                                        |
+| ---------- | -------- | -------------------------------------------------------------- |
+| `question` | yes      | chip label and the question sent to the LLM                    |
+| `link`     | no       | `title` and `url` (app path like `/catalog?...` or a full URL) |
+
+`app-config.yaml` sets `pinnedQuestions: []` (no chips); set the list per instance,
+e.g. in `app-config.<env>.yaml` or the Helm values' app-config. Questions in the
+language of your users work best: the prompt tells the model to answer in the
+language of the question.
+
+The dialog is our own (`packages/app/src/components/askAi`), because Roadie's
+`SidebarRagModal` takes only `title`, `hotkey` and `icon`. It calls Roadie's exported
+`RagAiApi` (`ragAiApiRef`, same backend route `/api/rag-ai/query/<source>`) and keeps
+Roadie's layout: question box (`ctrl+enter`), source select (All, Catalog, TechDocs),
+streamed markdown answer and the related entities.
 
 ### Database
 

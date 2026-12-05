@@ -23,6 +23,21 @@ export interface Config {
      * @visibility frontend
      */
     enabled?: boolean | string;
+    /**
+     * Suggested questions shown as chips above the question box of the
+     * "Ask AI" dialog. A click asks the question live (no cached answer);
+     * `link` is shown next to the answer, e.g. a filtered catalog page.
+     * Unset or empty: no chips.
+     * @deepVisibility frontend
+     */
+    pinnedQuestions?: Array<{
+      question: string;
+      link?: {
+        title: string;
+        /** App-relative path (/catalog?...) or absolute URL. */
+        url: string;
+      };
+    }>;
   };
   /** machinery-order-service (#291, docs/machinery-order.md). */
   machineryOrder?: {

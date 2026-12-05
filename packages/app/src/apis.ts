@@ -55,9 +55,10 @@ export const apis: AnyApiFactory[] = [
   ScmAuth.createDefaultApiFactory(),
   // Roadie RAG-AI ("Ask AI"). ragAiPlugin brings this factory itself, but the
   // legacy createApp() only collects plugin APIs from the route tree, and
-  // SidebarRagModal sits in Root's sidebar -- without this, opening it throws
-  // NotImplementedError for apiRef{plugin.rag-ai.api}. Same factory as the
-  // plugin's; harmless while ragAi.enabled is false (nothing calls it).
+  // the Ask AI modal (components/askAi) sits in Root's sidebar -- without
+  // this, opening it throws NotImplementedError for apiRef{plugin.rag-ai.api}.
+  // Same factory as the plugin's; harmless while ragAi.enabled is false
+  // (nothing calls it).
   createApiFactory({
     api: ragAiApiRef,
     deps: {

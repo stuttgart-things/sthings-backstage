@@ -33,7 +33,7 @@ import { NotificationsSidebarItem } from '@backstage/plugin-notifications';
 import AnnouncementIcon from '@material-ui/icons/Announcement';
 import StorefrontIcon from '@material-ui/icons/Storefront';
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
-import { SidebarRagModal } from '@roadiehq/rag-ai';
+import { SidebarAskAi } from '../askAi';
 import BuildIcon from '@material-ui/icons/Build';
 import { usePermission } from '@backstage/plugin-permission-react';
 import { devToolsAdministerPermission } from '@backstage/plugin-devtools-common';
@@ -67,11 +67,12 @@ const SidebarLogo = () => {
 };
 
 // RAG-AI assistant (sidebar entry and ctrl+,), only where the backend has
-// the rag-ai plugin loaded (ragAi.enabled / RAG_AI_ENABLED).
+// the rag-ai plugin loaded (ragAi.enabled / RAG_AI_ENABLED). Own modal on
+// Roadie's RagAiApi, with chips from ragAi.pinnedQuestions (../askAi).
 const RagAiSidebarItem = () => {
   const config = useApi(configApiRef);
   return config.getOptionalBoolean('ragAi.enabled') ? (
-    <SidebarRagModal title="Ask AI" />
+    <SidebarAskAi title="Ask AI" />
   ) : null;
 };
 
