@@ -257,7 +257,7 @@ without `managementCluster`, the reason why no cluster takes it.
 |---|---|---|
 | Platform user | The picker, as above | The picked cluster |
 | Everyone else, `placement` with a cluster | Read-only: the cluster and "Chosen by the order service: <reason>" | `placed by the order service` |
-| Everyone else, `placement` without a cluster | The reason as an error; the step is refused with "No management cluster takes this order: <reason>" | empty |
+| Everyone else, `placement` without a cluster | The reason as an error; the step is refused with "No management cluster takes this order: <reason>" | `''` (not unset, so a template's `required` passes and this message shows; the field never accepts an empty value) |
 | Anyone, order service without `placement` (older version) | The picker, as before | The picked cluster |
 
 The placement shown is the service's answer when the form loaded the

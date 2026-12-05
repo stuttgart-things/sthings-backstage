@@ -15,8 +15,9 @@
  * service would place the order (the template's `placement`), read-only;
  * the value is then {@link MANAGEMENT_CLUSTER_PLACED_BY_SERVICE}, for which
  * the action `machinery-order:create` sends no cluster. Without a candidate
- * the field shows the service's reason and has no value, so the step is
- * refused. An order service without `placement` (older versions): the
+ * the field shows the service's reason and its value is '' (not unset:
+ * `required` passes), so the validator refuses the step with that reason;
+ * an empty value is never accepted. An order service without `placement` (older versions): the
  * picker for everyone, as before.
  *
  * ui:options:
@@ -52,6 +53,7 @@ import { useOrderData } from './useOrderData';
 import { oidcAuthApiRef } from '../../apis';
 import {
   getOrderToken,
+  projectIdOf,
   useOrderToken,
   ZITADEL_PROJECT_ID_CONFIG,
 } from './useOrderToken';
@@ -109,8 +111,9 @@ async function noClusterMessage(
     const api = apis.get(machineryOrderApiRef);
     const authApi = apis.get(oidcAuthApiRef);
     const configApi = apis.get(configApiRef);
-    const configured = configApi?.getOptional(ZITADEL_PROJECT_ID_CONFIG);
-    const projectId = typeof configured === 'string' ? configured.trim() : '';
+    const projectId = projectIdOf(
+      configApi?.getOptional(ZITADEL_PROJECT_ID_CONFIG),
+    );
     if (!api || !authApi || !projectId) return undefined;
     if (await readPlatformUser(apis.get(identityApiRef), configApi)) {
       return undefined;
@@ -193,12 +196,12 @@ export const MachineryOrderClusterPicker = ({
   // the form cannot go on with a cluster of another template. While the
   // same template is loading or its read failed, the value stays.
   // When the service places the order, the value is the placement marker
-  // while the template has a placement cluster, else empty.
+  // while the template has a placement cluster, else ''.
   const valueTemplate = useRef(templateName);
   useEffect(() => {
     const set = (v: string | undefined) => {
       valueTemplate.current = templateName;
-      if (v !== (formData || undefined)) onChange(v as unknown as string);
+      if (v !== formData) onChange(v as unknown as string);
     };
     if (!formData) {
       valueTemplate.current = templateName;
@@ -209,7 +212,10 @@ export const MachineryOrderClusterPicker = ({
     // Results are of the current template only (useOrderData).
     if (!templateName || result.state !== 'ready' || !mode) return;
     if (mode === 'placed') {
-      set(placedOn ? MANAGEMENT_CLUSTER_PLACED_BY_SERVICE : undefined);
+      // No candidate: '' rather than unset, so a template's `required`
+      // passes and the validator refuses the step with the service's
+      // reason (an unset value would stop at `required` first).
+      set(placedOn ? MANAGEMENT_CLUSTER_PLACED_BY_SERVICE : '');
     } else if (formData) {
       const c = clusters.find(x => x.name === formData);
       if (!c || clusterUnavailable(c)) set(undefined);

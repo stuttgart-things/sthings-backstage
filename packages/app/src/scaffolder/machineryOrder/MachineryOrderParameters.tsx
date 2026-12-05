@@ -82,6 +82,7 @@ import { OrderFieldStatus } from './OrderFieldStatus';
 import { useOrderData } from './useOrderData';
 import {
   getOrderToken,
+  projectIdOf,
   useOrderToken,
   ZITADEL_PROJECT_ID_CONFIG,
 } from './useOrderToken';
@@ -362,10 +363,6 @@ function parseNumber(text: string): unknown {
  * value must give way to the default when the cluster changed.
  */
 const valueOwners = new Map<string, { template: string; filled: string[] }>();
-
-function projectIdOf(configured: unknown): string {
-  return typeof configured === 'string' ? configured.trim() : '';
-}
 
 /**
  * Refuses the step while a parameter is invalid. Reads the template's

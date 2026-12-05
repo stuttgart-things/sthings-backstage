@@ -46,6 +46,11 @@ export function orderTokenScopes(projectId: string): string[] {
 export type OrderTokenAuthApi = Pick<OAuthApi, 'getAccessToken'> &
   Partial<Pick<SessionApi, 'sessionState$'>>;
 
+/** The configured ZITADEL project ID, trimmed; '' when unset. */
+export function projectIdOf(configured: unknown): string {
+  return typeof configured === 'string' ? configured.trim() : '';
+}
+
 /**
  * The order token, or undefined without a session. With `signIn: true` it
  * opens the sign-in popup directly when there is no session; call it that

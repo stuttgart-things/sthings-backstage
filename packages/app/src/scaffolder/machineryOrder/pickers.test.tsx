@@ -678,7 +678,7 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('shows the reason as an error and has no value without a candidate', async () => {
+  it("shows the reason as an error and has the value '' without a candidate", async () => {
     const { onChange } = renderField(MachineryOrderClusterPicker, {
       orderApi: placedApi(NO_CANDIDATE),
       props: { ...vm, formData: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE },
@@ -689,7 +689,8 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith(undefined));
+    // '' rather than unset: `required` passes, the validator refuses.
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(''));
     expect(onChange).not.toHaveBeenCalledWith(
       MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
     );
@@ -744,7 +745,7 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
     );
   });
 
-  it('has no value after a switch to a template without a candidate', async () => {
+  it("has the value '' after a switch to a template without a candidate", async () => {
     const { onChange, update } = renderField(MachineryOrderClusterPicker, {
       orderApi: byName(DB_NONE),
       props: { ...vm, formData: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE },
@@ -761,21 +762,35 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
         'no management cluster accepts DB for your roles',
       ),
     ).toBeInTheDocument();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(''));
     await settle();
-    // Only cleared after the switch, never set to the marker again.
-    expect(onChange.mock.calls.every(c => c[0] === undefined)).toBe(true);
+    // Cleared at the switch, then '', never the marker again.
+    // (The harness does not apply values, so '' may repeat.)
+    expect(new Set(onChange.mock.calls.map(c => c[0]))).toEqual(
+      new Set([undefined, '']),
+    );
   });
 
   describe('validation message', () => {
     const validate = async (
       t: CatalogTemplate,
       ownership: string[] = ['user:default/someone'],
+      more: {
+        getTemplate?: jest.Mock;
+        token?: string;
+        config?: Record<string, unknown>;
+        value?: string;
+      } = {},
     ) => {
       const addError = jest.fn();
       const apis = new Map<string, unknown>([
         [
           configApiRef.id,
-          new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
+          new MockConfigApi(
+            (more.config as any) ?? {
+              machineryOrder: { zitadelProjectId: '123' },
+            },
+          ),
         ],
         [
           identityApiRef.id,
@@ -785,11 +800,17 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
             }),
           },
         ],
-        [oidcAuthApiRef.id, { getAccessToken: jest.fn(async () => 'token-1') }],
-        [machineryOrderApiRef.id, api({ getTemplate: jest.fn(async () => t) })],
+        [
+          oidcAuthApiRef.id,
+          { getAccessToken: jest.fn(async () => more.token ?? 'token-1') },
+        ],
+        [
+          machineryOrderApiRef.id,
+          api({ getTemplate: more.getTemplate ?? jest.fn(async () => t) }),
+        ],
       ]);
       await machineryOrderClusterValidation(
-        undefined as any,
+        (more.value ?? undefined) as any,
         { addError } as any,
         {
           apiHolder: { get: (ref: { id: string }) => apis.get(ref.id) },
@@ -812,6 +833,29 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
         await validate(NO_CANDIDATE, ['group:default/platform-team']),
       ).toEqual(['No management cluster selected.']);
       expect(await validate(VM)).toEqual(['No management cluster selected.']);
+    });
+
+    it("refuses '' without a candidate", async () => {
+      expect(await validate(NO_CANDIDATE, undefined, { value: '' })).toEqual([
+        'No management cluster takes this order: no management cluster accepts VM for your roles',
+      ]);
+    });
+
+    it('falls back to the generic message when the template cannot be read', async () => {
+      const generic = ['No management cluster selected.'];
+      expect(
+        await validate(NO_CANDIDATE, undefined, {
+          getTemplate: jest.fn(async () => {
+            throw toMachineryOrderError(502, undefined);
+          }),
+        }),
+      ).toEqual(generic);
+      expect(await validate(NO_CANDIDATE, undefined, { token: '' })).toEqual(
+        generic,
+      );
+      expect(await validate(NO_CANDIDATE, undefined, { config: {} })).toEqual(
+        generic,
+      );
     });
   });
 });
