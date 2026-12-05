@@ -296,8 +296,10 @@ is marked `@visibility secret`.
 
 The "Ask AI" dialog can show suggested questions as chips above the question box.
 A click puts the question into the box and asks it like a typed one (live, with the
-selected source; nothing is cached). An optional `link` appears next to the answer,
-e.g. a filtered catalog page that shows the full list behind a "how many" answer.
+selected source; nothing is cached). An optional `link` appears above the answer,
+e.g. a filtered catalog page that shows the full list behind a "how many" answer; it
+also appears when the same question is typed. Chips and the Ask button are disabled
+while an answer streams.
 
 ```yaml
 ragAi:
@@ -313,10 +315,10 @@ ragAi:
     - question: Who owns the developer portal?
 ```
 
-| Key        | Required | Meaning                                                        |
-| ---------- | -------- | -------------------------------------------------------------- |
-| `question` | yes      | chip label and the question sent to the LLM                    |
-| `link`     | no       | `title` and `url` (app path like `/catalog?...` or a full URL) |
+| Key        | Required | Meaning                                                                                                                      |
+| ---------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `question` | yes      | chip label and the question sent to the LLM                                                                                  |
+| `link`     | no       | `title` and `url`: an app path (`/catalog?...`) or an `http(s)://` URL; any other `url` is ignored (browser console warning) |
 
 `app-config.yaml` sets `pinnedQuestions: []` (no chips); set the list per instance,
 e.g. in `app-config.<env>.yaml` or the Helm values' app-config. Questions in the
@@ -326,8 +328,22 @@ language of the question.
 The dialog is our own (`packages/app/src/components/askAi`), because Roadie's
 `SidebarRagModal` takes only `title`, `hotkey` and `icon`. It calls Roadie's exported
 `RagAiApi` (`ragAiApiRef`, same backend route `/api/rag-ai/query/<source>`) and keeps
-Roadie's layout: question box (`ctrl+enter`), source select (All, Catalog, TechDocs),
-streamed markdown answer and the related entities.
+Roadie's layout. The dialog shows, from top to bottom:
+
+- the pinned-question chips (only when configured),
+- the question box (`ctrl+enter` or **Ask**) and the source select (All, Catalog,
+  TechDocs; default All),
+- the pinned question's link, if any,
+- a warning when the backend reports an error, sends no body, or the stream ends
+  without an answer,
+- the streamed answer, rendered as Markdown (links open in a new tab),
+- **Related Entities**: the catalog entities of the chunks sent to the LLM,
+- **Related TechDocs**: TechDocs pages of those chunks (`app.baseUrl` +
+  `ai.techDocsPath`, default `/docs`, as in Roadie),
+- **Embedded snippets** (collapsed): the chunk texts sent to the LLM.
+
+Clicking the pinned link, a related entity or a TechDocs page closes the dialog.
+Closing it clears the question, source and answer. `ctrl+,` opens it from anywhere.
 
 ### Database
 

@@ -1,2 +1,7 @@
-export { AskAiDialog, SidebarAskAi, readPinnedQuestions } from './AskAiModal';
-export type { PinnedQuestion } from './AskAiModal';
+export {
+  AskAiDialog,
+  SidebarAskAi,
+  readPinnedQuestions,
+  relatedContext,
+} from './AskAiModal';
+export type { PinnedQuestion, RelatedContext } from './AskAiModal';
