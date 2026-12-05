@@ -55,24 +55,40 @@ export type RagAiIndexingOptions = {
 };
 
 /**
- * ragAi.indexing.inventoryTags: a list, or a comma-separated string (as an
- * env variable gives it). Lower case, without blanks and duplicates.
+ * ragAi.indexing.inventoryTags: a list (empty and null elements dropped) or
+ * a comma-separated string (as an env variable gives it; '' = none). Lower
+ * case, without blanks and duplicates. Anything else is ignored with a
+ * warning.
  */
-function readTags(indexing: Config | undefined): string[] {
-  if (!indexing?.has('inventoryTags')) {
-    return [];
+function readTags(
+  indexing: Config | undefined,
+  logger?: LoggerService,
+): string[] {
+  const value = indexing?.getOptional('inventoryTags');
+  let raw: unknown[];
+  if (value === undefined || value === null) {
+    raw = [];
+  } else if (typeof value === 'string') {
+    raw = value.split(',');
+  } else if (Array.isArray(value)) {
+    raw = value.filter(t => t !== null && t !== '');
+  } else {
+    raw = [value];
   }
-  let raw: string[] = [];
-  try {
-    raw = indexing.getOptionalStringArray('inventoryTags') ?? [];
-  } catch {
-    try {
-      raw = (indexing.getOptionalString('inventoryTags') ?? '').split(',');
-    } catch {
-      // an empty string (unset env variable): no tags
-    }
+  const unreadable = raw.filter(t => typeof t !== 'string');
+  if (unreadable.length > 0) {
+    logger?.warn(
+      `RAG-AI indexing: ragAi.indexing.inventoryTags must be a list of tags or a comma-separated string, ignoring ${unreadable.length} other value(s)`,
+    );
   }
-  return [...new Set(raw.map(inventoryLabel).filter(Boolean))];
+  return [
+    ...new Set(
+      raw
+        .filter((t): t is string => typeof t === 'string')
+        .map(inventoryLabel)
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /**
@@ -130,7 +146,7 @@ export function readIndexingOptions(
       DEFAULT_INVENTORY_INLINE_NAMES,
       logger,
     ),
-    inventoryTags: readTags(indexing),
+    inventoryTags: readTags(indexing, logger),
   };
 }
 

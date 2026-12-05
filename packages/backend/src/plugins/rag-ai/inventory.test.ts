@@ -366,6 +366,31 @@ describe('buildInventory with tags', () => {
     ]);
   });
 
+  it('puts names before tag counts', () => {
+    const named = buildInventory(catalog, { chunkSize: 10000 })[0];
+    const length = inventoryChunks(named, '2026-12-04', 10000)[0].length;
+    const [overview] = buildInventory(catalog, {
+      tags: ['platform-a'],
+      chunkSize: length,
+    });
+    // all names fit, the tag line does not; its list exists anyway
+    expect(overview.items).toEqual(named.items);
+    expect(
+      buildInventory(catalog, { tags: ['platform-a'], chunkSize: length }).map(
+        d => d.id,
+      ),
+    ).toContain('kind:Resource/type:vm/tag:platform-a');
+  });
+
+  it('skips a tag line that does not fit and tries the next', () => {
+    const onlyB = build(['platform-b'], 10000)[0];
+    const length = inventoryChunks(onlyB, '2026-12-04', 10000)[0].length;
+    const [overview] = build(['platform-a', 'platform-b'], length);
+    expect(overview.items.filter(i => i.startsWith('Tag '))).toEqual([
+      'Tag platform-b: 1 (Resource type vm: 1)',
+    ]);
+  });
+
   it('never drops kind counts for tag counts', () => {
     const counts = build([])[0];
     const length = inventoryChunks(counts, '2026-12-04', 10000)[0].length;

@@ -271,24 +271,11 @@ export function buildInventory(
     labels: [...lines.map(l => l.kind), ...tagLines.map(([label]) => label)],
     separator: '\n',
   });
-  // Names of the smallest groups first, while the overview stays one chunk.
+  // Kind counts always; then names of the smallest groups first, while the
+  // overview stays one chunk.
   const fits = () =>
     inventoryChunks(overview(), DATE_PLACEHOLDER, Infinity)[0].length <=
     chunkSize;
-  // Kind counts always; then the tag counts; then names.
-  for (const tag of wanted) {
-    const counts = tagCounts.get(tag);
-    if (!counts) {
-      continue;
-    }
-    const n = counts.reduce((sum, [, count]) => sum + count, 0);
-    const per = counts.map(([group, count]) => `${group}: ${count}`);
-    tagLines.push([`tag ${tag}`, `Tag ${tag}: ${n} (${per.join(', ')})`]);
-    if (!fits()) {
-      tagLines.pop();
-      break;
-    }
-  }
   const candidates = lines
     .filter(l => !COUNT_ONLY_KINDS.has(l.kind.toLowerCase()))
     .flatMap(l => l.groups)
@@ -304,6 +291,20 @@ export function buildInventory(
     if (!fits()) {
       named.delete(group);
       break;
+    }
+  }
+  // Then the tag counts, each where it still fits: the tag lists have
+  // their own documents with totals, the names came first.
+  for (const tag of wanted) {
+    const counts = tagCounts.get(tag);
+    if (!counts) {
+      continue;
+    }
+    const n = counts.reduce((sum, [, count]) => sum + count, 0);
+    const per = counts.map(([group, count]) => `${group}: ${count}`);
+    tagLines.push([`tag ${tag}`, `Tag ${tag}: ${n} (${per.join(', ')})`]);
+    if (!fits()) {
+      tagLines.pop();
     }
   }
   return [overview(), ...docs];

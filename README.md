@@ -349,15 +349,20 @@ embeds synthetic inventory documents (`inventory.ts`), built from the catalog:
   names (`namespace/name` outside `default`), sorted,
 - for each tag in `inventoryTags` (e.g. the platform entities run on: `proxmox,vsphere`),
   one **list per kind, `spec.type` and tag** of the entities carrying that tag
-  (`metadata.tags`, case-insensitive), e.g. `Catalog inventory, count and complete
-  list of Resource entities of type vm with tag proxmox: 19 in total ...`, so "which
-  VMs run on proxmox?" does not depend on retrieving all VM chunks. Ids
+  (`metadata.tags`, case-insensitive; `[ ] , :` in a tag become spaces), e.g.
+  `Catalog inventory, count and complete list of Resource entities of type vm with
+  tag proxmox: 19 in total ...`, so "which VMs run on proxmox?" does not depend on
+  retrieving all VM chunks. Ids
   `kind:<Kind>/type:<type>/tag:<tag>` (`kind:<Kind>/tag:<tag>` without types); Users
-  get none. The overview gets one line per tag, e.g. `Tag proxmox: 19 (Resource type
-  vm: 19)`, after the kind counts and before the names, only while it stays one chunk.
-  Lists of a tag that is no longer configured or no longer used are removed at the end
-  of the run. A configured tag costs one request per kind/type that uses it on the
-  first run, then only when its list changes.
+  get none. The overview may also get one line per tag, e.g. `Tag proxmox: 19
+  (Resource type vm: 19)`. Its one-chunk budget goes to the kind counts first (always
+  there), then to the inline names, then to the tag lines, each tag line only if it
+  still fits; tag lines can therefore be left out of the overview (the tag lists keep
+  their own totals). Lists of a tag that is no longer configured or no longer carried
+  by any entity are removed at the end of the run. Cost: one request per kind/type/tag
+  list on the first run, then only when a list changes; the overview is re-embedded
+  once whenever tag lines appear or disappear (tags configured or removed, or a tag
+  line no longer fitting).
 
 Every chunk starts with a header naming the group and its total, e.g.
 `Catalog inventory, count and complete list of Resource entities of type vm: 37 in total

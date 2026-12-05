@@ -56,7 +56,9 @@ export interface Config {
        * "which VMs run on proxmox?" finds one document with all of them. A
        * list, or a comma-separated string (RAG_INDEX_INVENTORY_TAGS). Unset
        * or empty: no tag lists. Users are never listed; the overview also
-       * gets per-tag counts where they fit in its one chunk.
+       * gets per-tag counts where they still fit in its one chunk after the
+       * kind counts and names. Storage: an entity is stored once more per
+       * configured tag it carries.
        */
       inventoryTags?: string[] | string;
     };
