@@ -1,3 +1,11 @@
+# [1.51.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.50.0...v1.51.0) (2026-12-05)
+
+
+### Features
+
+* **app:** pinned questions in Ask AI ([#314](https://github.com/stuttgart-things/sthings-backstage/issues/314)) ([a2c3148](https://github.com/stuttgart-things/sthings-backstage/commit/a2c3148e937a11b195f8fd6e97c31668c13d83d3))
+* **backend:** RAG-AI inventory lists per configured tag ([#315](https://github.com/stuttgart-things/sthings-backstage/issues/315)) ([4d57088](https://github.com/stuttgart-things/sthings-backstage/commit/4d57088ee50266808396bf199cd960aea7d75af4))
+
 # [1.50.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.49.0...v1.50.0) (2026-12-05)
 
 
