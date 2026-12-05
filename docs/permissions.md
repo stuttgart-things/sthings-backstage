@@ -81,6 +81,11 @@ checks for the template (`orderRoles`).
 | Group the resolver grants | `group:default/order-<what>` |
 
 - Members of `order-<what>` also see the templates annotated with that role.
+- `order-role: "*"` unlocks a template for every unlock role: anyone holding
+  at least one `order-*` group sees it. Only the exact value `*` counts (no
+  lists, no globs). It reaches no one without an unlock role, so a generic
+  template meant for developers too carries both
+  `audience: developers` and `order-role: "*"`.
 - A user with unlock roles but **without** a developer group
   (`developerGroups`, default `group:default/guests`) sees only the templates
   their roles unlock -- not the general `audience: developers` ones. A test
