@@ -17,6 +17,7 @@ import {
   DEFAULT_INVENTORY_INLINE_NAMES,
   INVENTORY_OVERVIEW,
   InventoryDoc,
+  inventoryLabel,
   inventoryChunks,
   inventoryHashContent,
 } from './inventory';
@@ -49,7 +50,46 @@ export type RagAiIndexingOptions = {
   inventory: boolean;
   /** Groups of up to this many entities are named in the overview; 0: off. */
   inventoryInlineNames: number;
+  /** Tags with their own inventory lists per kind and type; [] = none. */
+  inventoryTags: string[];
 };
+
+/**
+ * ragAi.indexing.inventoryTags: a list (empty and null elements dropped) or
+ * a comma-separated string (as an env variable gives it; '' = none). Lower
+ * case, without blanks and duplicates. Anything else is ignored with a
+ * warning.
+ */
+function readTags(
+  indexing: Config | undefined,
+  logger?: LoggerService,
+): string[] {
+  const value = indexing?.getOptional('inventoryTags');
+  let raw: unknown[];
+  if (value === undefined || value === null) {
+    raw = [];
+  } else if (typeof value === 'string') {
+    raw = value.split(',');
+  } else if (Array.isArray(value)) {
+    raw = value.filter(t => t !== null && t !== '');
+  } else {
+    raw = [value];
+  }
+  const unreadable = raw.filter(t => typeof t !== 'string');
+  if (unreadable.length > 0) {
+    logger?.warn(
+      `RAG-AI indexing: ragAi.indexing.inventoryTags must be a list of tags or a comma-separated string, ignoring ${unreadable.length} other value(s)`,
+    );
+  }
+  return [
+    ...new Set(
+      raw
+        .filter((t): t is string => typeof t === 'string')
+        .map(inventoryLabel)
+        .filter(Boolean),
+    ),
+  ];
+}
 
 /**
  * An integer option of ragAi.indexing (also given as an env string), the
@@ -106,6 +146,7 @@ export function readIndexingOptions(
       DEFAULT_INVENTORY_INLINE_NAMES,
       logger,
     ),
+    inventoryTags: readTags(indexing, logger),
   };
 }
 
@@ -192,6 +233,8 @@ export type InventoryStore = {
    * defaults to DEFAULT_INVENTORY_INLINE_NAMES; 0: counts only.
    */
   inlineNames?: number;
+  /** Tags with their own lists per kind and type, see readIndexingOptions. */
+  tags?: string[];
   /** Embeds the texts (one request per embeddings batch). */
   embed: (texts: string[]) => Promise<number[][]>;
   /**
@@ -336,6 +379,7 @@ export async function runIndexing(deps: IndexingDeps): Promise<IndexingResult> {
   let inventory = deps.inventory
     ? buildInventory(entities, {
         inlineNames: deps.inventory.inlineNames,
+        tags: deps.inventory.tags,
         chunkSize: deps.inventory.chunkSize || DEFAULT_INVENTORY_CHUNK_SIZE,
       })
     : [];
