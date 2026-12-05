@@ -157,6 +157,7 @@ export default createBackendModule({
                 inventory: indexing.inventory
                   ? {
                       chunkSize: readInventoryChunkSize(config),
+                      inlineNames: indexing.inventoryInlineNames,
                       embed: texts =>
                         augmentationIndexer.embeddings.embedDocuments(texts),
                       // Same rows as Roadie's RoadiePgVectorStore.addVectors.
