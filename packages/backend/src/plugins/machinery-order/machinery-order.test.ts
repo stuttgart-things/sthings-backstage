@@ -438,6 +438,32 @@ describe('machinery-order:create', () => {
     }
   });
 
+  it('accepts an empty managementCluster and leaves it out', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    // The scaffolder validates the input against this JSON schema: an
+    // empty string must pass it.
+    const cluster = (action.schema?.input as any)?.properties
+      ?.managementCluster;
+    expect(cluster?.type).toBe('string');
+    expect(cluster).not.toHaveProperty('minLength');
+    const { managementCluster: _, ...withoutCluster } = input;
+    const { ctx } = context(
+      { ...input, managementCluster: '', waitSeconds: 0 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(svc.seen[0].body).toEqual(withoutCluster);
+    } finally {
+      svc.close();
+    }
+  });
+
   it('sends managementCluster when it is set', async () => {
     const svc = await fakeOrderService({
       'POST /api/v1/orders': { status: 201, body: order('Ordered') },

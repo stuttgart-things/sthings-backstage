@@ -704,4 +704,114 @@ describe('MachineryOrderClusterPicker: placement by the order service', () => {
     await settle();
     expect(onChange).not.toHaveBeenCalled();
   });
+  const DB_PLACED = {
+    ...DB,
+    managementClusters: [{ name: 'mc-b', ready: true }],
+    placement: { managementCluster: 'mc-b', reason: 'the only open cluster' },
+  };
+  const DB_NONE = {
+    ...DB,
+    placement: { reason: 'no management cluster accepts DB for your roles' },
+  };
+  const byName = (other: CatalogTemplate) =>
+    api({
+      getTemplate: jest.fn(async (name: string) =>
+        name === 'vm' ? PLACED : other,
+      ),
+    });
+
+  it('sets the marker again after a switch to another placed template', async () => {
+    const { onChange, update } = renderField(MachineryOrderClusterPicker, {
+      orderApi: byName(DB_PLACED),
+      props: { ...vm, formData: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE },
+    });
+    expect(await screen.findByText('mc-a')).toBeInTheDocument();
+    update({ formContext: { formData: { template: 'db' } } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(undefined));
+    // The form applies the cleared value.
+    update({
+      formContext: { formData: { template: 'db' } },
+      formData: undefined,
+    });
+    expect(await screen.findByText('mc-b')).toBeInTheDocument();
+    expect(
+      screen.getByText('Chosen by the order service: the only open cluster'),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith(
+        MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+      ),
+    );
+  });
+
+  it('has no value after a switch to a template without a candidate', async () => {
+    const { onChange, update } = renderField(MachineryOrderClusterPicker, {
+      orderApi: byName(DB_NONE),
+      props: { ...vm, formData: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE },
+    });
+    expect(await screen.findByText('mc-a')).toBeInTheDocument();
+    update({ formContext: { formData: { template: 'db' } } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(undefined));
+    update({
+      formContext: { formData: { template: 'db' } },
+      formData: undefined,
+    });
+    expect(
+      await screen.findByText(
+        'no management cluster accepts DB for your roles',
+      ),
+    ).toBeInTheDocument();
+    await settle();
+    // Only cleared after the switch, never set to the marker again.
+    expect(onChange.mock.calls.every(c => c[0] === undefined)).toBe(true);
+  });
+
+  describe('validation message', () => {
+    const validate = async (
+      t: CatalogTemplate,
+      ownership: string[] = ['user:default/someone'],
+    ) => {
+      const addError = jest.fn();
+      const apis = new Map<string, unknown>([
+        [
+          configApiRef.id,
+          new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
+        ],
+        [
+          identityApiRef.id,
+          {
+            getBackstageIdentity: async () => ({
+              ownershipEntityRefs: ownership,
+            }),
+          },
+        ],
+        [oidcAuthApiRef.id, { getAccessToken: jest.fn(async () => 'token-1') }],
+        [machineryOrderApiRef.id, api({ getTemplate: jest.fn(async () => t) })],
+      ]);
+      await machineryOrderClusterValidation(
+        undefined as any,
+        { addError } as any,
+        {
+          apiHolder: { get: (ref: { id: string }) => apis.get(ref.id) },
+          formData: { template: 'vm' },
+          schema: {},
+          uiSchema: {},
+        } as any,
+      );
+      return addError.mock.calls.map(c => c[0]);
+    };
+
+    it("gives the service's reason when no cluster takes the order", async () => {
+      expect(await validate(NO_CANDIDATE)).toEqual([
+        'No management cluster takes this order: no management cluster accepts VM for your roles',
+      ]);
+    });
+
+    it('asks to select one with the picker', async () => {
+      expect(
+        await validate(NO_CANDIDATE, ['group:default/platform-team']),
+      ).toEqual(['No management cluster selected.']);
+      expect(await validate(VM)).toEqual(['No management cluster selected.']);
+    });
+  });
 });

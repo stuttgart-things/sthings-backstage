@@ -932,6 +932,42 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
     ).toBeInTheDocument();
   });
 
+  it('follows the placement of a newly chosen template', async () => {
+    const placedOn = (managementCluster: string) => ({
+      ...BUCKET,
+      placement: { managementCluster, reason: 'r' },
+    });
+    const getTemplate = jest.fn(async (name: string) =>
+      name === 'bucket' ? placedOn('mc-a') : placedOn('mc-b'),
+    );
+    const formData = (name: string) => ({
+      formContext: {
+        formData: {
+          template: name,
+          managementCluster: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+        },
+      },
+    });
+    const { lastValue, update } = renderField({
+      orderApi: api({ getTemplate }),
+      props: formData('bucket'),
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    expect(optionsOf(/Provider config/)).toEqual([
+      'Not set',
+      'store-a',
+      'store-b',
+    ]);
+    update(formData('bucket2'));
+    await waitFor(() =>
+      expect(getTemplate).toHaveBeenCalledWith('bucket2', 'token-1'),
+    );
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+  });
+
   it('orderContext: the marker means the placement cluster, if any', () => {
     const form = { managementCluster: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE };
     expect(

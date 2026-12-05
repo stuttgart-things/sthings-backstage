@@ -33,10 +33,13 @@ export function createMachineryOrderAction(
         template: z => z.string().min(1).describe('Claim template to order'),
         parameters: z =>
           z.record(z.any()).optional().describe('Template parameters'),
+        // No minLength: an empty value (a template passing an unset form
+        // field) means "the service places the order", like an unset one.
+        // The scaffolder checks the JSON schema made from this, so a zod
+        // preprocess would not run; the handler normalizes instead.
         managementCluster: z =>
           z
             .string()
-            .min(1)
             .optional()
             .describe(
               `Management cluster the order goes to; unset or "${MANAGEMENT_CLUSTER_PLACED_BY_SERVICE}": the order service places the order`,
@@ -93,12 +96,11 @@ export function createMachineryOrderAction(
         );
       }
       const { template, parameters, reason, autoMerge } = ctx.input;
-      // The cluster field of a user who does not pick the cluster holds the
-      // placement marker: send no cluster, the order service places it.
+      // Empty, or the placement marker (the cluster field of a user who
+      // does not pick the cluster): send no cluster, the service places it.
+      const named = ctx.input.managementCluster?.trim() || undefined;
       const managementCluster =
-        ctx.input.managementCluster === MANAGEMENT_CLUSTER_PLACED_BY_SERVICE
-          ? undefined
-          : ctx.input.managementCluster;
+        named === MANAGEMENT_CLUSTER_PLACED_BY_SERVICE ? undefined : named;
 
       // No service URL here: baseUrl is internal and the task log is shown
       // to the user; the order's UI link is logged once the order exists.

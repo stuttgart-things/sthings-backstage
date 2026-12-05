@@ -39,14 +39,23 @@ import {
   Typography,
 } from '@material-ui/core';
 import { ChangeEvent, useEffect, useMemo, useRef } from 'react';
-import { useApi } from '@backstage/core-plugin-api';
+import {
+  configApiRef,
+  identityApiRef,
+  useApi,
+} from '@backstage/core-plugin-api';
 import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { machineryOrderApiRef } from './api';
 import { CatalogCluster, CatalogTemplate } from './effectiveSchema';
 import { OrderFieldStatus } from './OrderFieldStatus';
 import { useOrderData } from './useOrderData';
-import { useOrderToken } from './useOrderToken';
-import { usePlatformUser } from './usePlatformUser';
+import { oidcAuthApiRef } from '../../apis';
+import {
+  getOrderToken,
+  useOrderToken,
+  ZITADEL_PROJECT_ID_CONFIG,
+} from './useOrderToken';
+import { readPlatformUser, usePlatformUser } from './usePlatformUser';
 
 export { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE };
 
@@ -59,20 +68,64 @@ export const DEFAULT_TEMPLATE_FIELD = 'template';
 export const CLUSTER_MESSAGES = {
   required: 'No management cluster selected.',
   noCluster: 'No management cluster takes orders of this template.',
+  noCandidate: (reason?: string) =>
+    reason
+      ? `No management cluster takes this order: ${reason}`
+      : 'No management cluster takes this order.',
   placedBy: (reason?: string) =>
     reason
       ? `Chosen by the order service: ${reason}`
       : 'Chosen by the order service.',
 };
 
-export const machineryOrderClusterValidation: CustomFieldValidator<string> = (
-  value,
-  validation,
-) => {
-  if (typeof value !== 'string' || !value.trim()) {
-    validation.addError(CLUSTER_MESSAGES.required);
-  }
+/**
+ * Refuses an empty value. For a user the order service places orders for,
+ * the message is the service's reason why no cluster takes the order (read
+ * again: the validator cannot see the field's state); for the picker, or
+ * when that read fails, "No management cluster selected."
+ */
+export const machineryOrderClusterValidation: CustomFieldValidator<
+  string,
+  ClusterPickerOptions
+> = async (value, validation, context) => {
+  if (typeof value === 'string' && value.trim()) return;
+  validation.addError(
+    (await noClusterMessage(context)) ?? CLUSTER_MESSAGES.required,
+  );
 };
+
+/** The placement reason for a user without picker, else undefined. */
+async function noClusterMessage(
+  context: Parameters<CustomFieldValidator<string, ClusterPickerOptions>>[2],
+): Promise<string | undefined> {
+  try {
+    const apis = context?.apiHolder;
+    if (!apis) return undefined;
+    const options = (context.uiSchema?.['ui:options'] ??
+      {}) as ClusterPickerOptions;
+    const picked =
+      context.formData?.[options.templateField || DEFAULT_TEMPLATE_FIELD];
+    if (typeof picked !== 'string' || !picked.trim()) return undefined;
+    const api = apis.get(machineryOrderApiRef);
+    const authApi = apis.get(oidcAuthApiRef);
+    const configApi = apis.get(configApiRef);
+    const configured = configApi?.getOptional(ZITADEL_PROJECT_ID_CONFIG);
+    const projectId = typeof configured === 'string' ? configured.trim() : '';
+    if (!api || !authApi || !projectId) return undefined;
+    if (await readPlatformUser(apis.get(identityApiRef), configApi)) {
+      return undefined;
+    }
+    const token = await getOrderToken(authApi, projectId);
+    if (!token) return undefined;
+    const template = await api.getTemplate(picked, token);
+    if (!template.placement || template.placement.managementCluster) {
+      return undefined;
+    }
+    return CLUSTER_MESSAGES.noCandidate(template.placement.reason);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * How the field works for a template: `pick` (the picker), `placed` (the

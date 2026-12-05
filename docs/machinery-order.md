@@ -257,8 +257,15 @@ without `managementCluster`, the reason why no cluster takes it.
 |---|---|---|
 | Platform user | The picker, as above | The picked cluster |
 | Everyone else, `placement` with a cluster | Read-only: the cluster and "Chosen by the order service: <reason>" | `placed by the order service` |
-| Everyone else, `placement` without a cluster | The reason as an error; the step is refused | empty |
+| Everyone else, `placement` without a cluster | The reason as an error; the step is refused with "No management cluster takes this order: <reason>" | empty |
 | Anyone, order service without `placement` (older version) | The picker, as before | The picked cluster |
+
+The placement shown is the service's answer when the form loaded the
+template. On submit the service places the order again and checks it again,
+so the order can go elsewhere or be refused (409 with the reason) if the
+clusters changed in between, e.g. one was cordoned.
+
+The picker refuses an empty value with "No management cluster selected.".
 
 A **platform user** is a member of one of the permission policy's platform
 groups (`permission.templateAudience.platformGroups`, default

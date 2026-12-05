@@ -12,7 +12,9 @@
  */
 import { useEffect, useState } from 'react';
 import {
+  ConfigApi,
   configApiRef,
+  IdentityApi,
   identityApiRef,
   useApi,
 } from '@backstage/core-plugin-api';
@@ -22,33 +24,49 @@ import {
   PLATFORM_GROUPS_CONFIG,
 } from '@stuttgart-things/backstage-plugin-sthings-common';
 
+/** The platform groups from config, else the default. */
+export function platformGroupsOf(configApi?: ConfigApi): string[] {
+  return (
+    configApi?.getOptionalStringArray(PLATFORM_GROUPS_CONFIG) ??
+    DEFAULT_PLATFORM_GROUPS
+  );
+}
+
+/** Whether the signed-in user is a platform user; false without identity. */
+export async function readPlatformUser(
+  identityApi: IdentityApi | undefined,
+  configApi: ConfigApi | undefined,
+): Promise<boolean> {
+  if (!identityApi) return false;
+  try {
+    const identity = await identityApi.getBackstageIdentity();
+    return isPlatformUser(
+      identity.ownershipEntityRefs ?? [],
+      platformGroupsOf(configApi),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** true or false; undefined while the identity is read. */
 export function usePlatformUser(): boolean | undefined {
   const identityApi = useApi(identityApiRef);
   const configApi = useApi(configApiRef);
-  const groups =
-    configApi.getOptionalStringArray(PLATFORM_GROUPS_CONFIG) ??
-    DEFAULT_PLATFORM_GROUPS;
-  const key = groups.join('\n');
+  // Config is static; the key only keeps the effect from running per render.
+  const key = platformGroupsOf(configApi).join('\n');
   const [platform, setPlatform] = useState<boolean>();
 
   useEffect(() => {
     let current = true;
-    identityApi.getBackstageIdentity().then(
-      identity => {
-        if (current) {
-          setPlatform(
-            isPlatformUser(identity.ownershipEntityRefs ?? [], key.split('\n')),
-          );
-        }
-      },
-      // No identity: not a platform user. The service places the order.
-      () => current && setPlatform(false),
-    );
+    // No identity: not a platform user. The service places the order.
+    readPlatformUser(identityApi, configApi).then(p => {
+      if (current) setPlatform(p);
+    });
     return () => {
       current = false;
     };
-  }, [identityApi, key]);
+  }, [identityApi, configApi, key]);
 
   return platform;
 }
