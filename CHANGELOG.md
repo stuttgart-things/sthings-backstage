@@ -1,3 +1,11 @@
+# [1.54.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.53.0...v1.54.0) (2026-12-06)
+
+
+### Features
+
+* **app:** order review shows effective values, defaults marked ([#316](https://github.com/stuttgart-things/sthings-backstage/issues/316)) ([#340](https://github.com/stuttgart-things/sthings-backstage/issues/340)) ([0c6a9f3](https://github.com/stuttgart-things/sthings-backstage/commit/0c6a9f39b644a9aed13ca319e1d1157b1c108276))
+* **catalog:** VM entities owned by the machinery claim that built them ([#338](https://github.com/stuttgart-things/sthings-backstage/issues/338)) ([#342](https://github.com/stuttgart-things/sthings-backstage/issues/342)) ([a85f350](https://github.com/stuttgart-things/sthings-backstage/commit/a85f350773f6d77e8e3eed9e63cbcf0d7b13a679))
+
 # [1.53.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.52.0...v1.53.0) (2026-12-06)
 
 
