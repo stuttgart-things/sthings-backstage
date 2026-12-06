@@ -100,9 +100,20 @@ describe('owner', () => {
       text: 'Visible to: you + team-a',
       note: 'team-a can also cancel and tear it down.',
     });
+    // claim-machinery-api lists the caller's own ref for everyone: one
+    // entry is no choice, the value stays empty (the orderer).
     expect(
       ownerLine({
-        parameter: { ...owner, allowedOwners: ['group:default/a'] },
+        parameter: { ...owner, allowedOwners: ['user:default/dev1'] },
+        display: 'input',
+      }),
+    ).toEqual({ text: 'Visible to: you', note: undefined });
+    expect(
+      ownerLine({
+        parameter: {
+          ...owner,
+          allowedOwners: ['user:default/dev1', 'group:default/a'],
+        },
         display: 'input',
       }),
     ).toBeUndefined();
@@ -115,7 +126,14 @@ describe('owner', () => {
   });
 });
 
-/** The bucket template as a developer's role profile reduces it. */
+/**
+ * The bucket template as claim-machinery-api v0.45.0 returns it to a
+ * developer (effective.go, withAllowedOwners): a profile's fixed comes as
+ * hidden + fixed (a string also with enum [value]), a profile's hidden as
+ * hidden + fixed with the template's default, and the owner always lists
+ * what the caller may order for (here narrowed to the group by the
+ * profile's fixed value).
+ */
 const DEVELOPER: TemplateParameter[] = [
   {
     name: 'name',
@@ -127,30 +145,44 @@ const DEVELOPER: TemplateParameter[] = [
   },
   { name: 'size', title: 'Size', type: 'string', enum: ['1Gi', '5Gi'] },
   {
+    // profile: fixed: s3-a
     name: 'storage_target',
     title: 'Storage target',
+    type: 'string',
     default: 's3-a',
+    enum: ['s3-a'],
     fixed: true,
+    hidden: true,
   },
   {
+    // profile: hidden (keeps the template's default)
     name: 'teardown',
     title: 'Teardown policy',
     default: 'Delete',
     fixed: true,
     hidden: true,
   },
+  // hidden by the template itself
   { name: 'secret_ns', title: 'Secret namespace', default: 'v', hidden: true },
   { name: 'region', title: 'Region', enum: ['eu'], default: 'eu' },
   {
+    // profile: fixed: group:default/team-a
     name: 'owner',
     title: 'Ordered for',
+    type: 'string',
     identity: 'owner',
-    fixed: true,
     default: 'group:default/team-a',
+    enum: ['group:default/team-a'],
+    allowedOwners: ['group:default/team-a'],
+    fixed: true,
+    hidden: true,
   },
 ];
 
-/** The same template for a platform engineer: nothing fixed or narrowed. */
+/**
+ * The same template for a platform engineer (an admin, no profile):
+ * nothing fixed or narrowed; the owner lists the own ref and the groups.
+ */
 const PLATFORM: TemplateParameter[] = [
   { ...DEVELOPER[0], profilePattern: undefined },
   DEVELOPER[1],
@@ -166,8 +198,28 @@ const PLATFORM: TemplateParameter[] = [
   {
     name: 'owner',
     title: 'Ordered for',
+    type: 'string',
     identity: 'owner',
-    allowedOwners: ['group:default/team-a', 'group:default/platform'],
+    default: '',
+    allowedOwners: [
+      'user:default/pe',
+      'group:default/team-a',
+      'group:default/platform',
+    ],
+    anyOwner: true,
+  },
+];
+
+/** A developer's owner parameter, not fixed, as v0.45.0 returns it. */
+const withOwner = (allowedOwners: string[]): TemplateParameter[] => [
+  DEVELOPER[0],
+  {
+    name: 'owner',
+    title: 'Ordered for',
+    type: 'string',
+    identity: 'owner',
+    default: '',
+    allowedOwners,
   },
 ];
 
@@ -258,18 +310,16 @@ describe('the order form of a developer', () => {
     ).toEqual(['root_params_name', 'root_template']);
     expect(screen.getByRole('button', { name: /Size/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Region/ })).toBeNull();
+    // fixed before hidden until claim-machinery-api#179: the profile's
+    // hidden teardown cannot be told from a fixed one, so it is listed too.
     expect(screen.getByText(/^Fixed for this order:/).textContent).toBe(
-      'Fixed for this order: Storage target: s3-a · Region: eu',
+      'Fixed for this order: Storage target: s3-a · Teardown policy: Delete · Region: eu',
     );
     expect(screen.getByText('Visible to: you + team-a')).toBeInTheDocument();
     expect(
       screen.getByText('team-a can also cancel and tear it down.'),
     ).toBeInTheDocument();
-    for (const hidden of [
-      'Teardown policy',
-      'Secret namespace',
-      'Ordered for',
-    ]) {
+    for (const hidden of ['Secret namespace', 'Ordered for']) {
       expect(screen.queryByText(new RegExp(hidden))).toBeNull();
     }
   });
@@ -294,7 +344,8 @@ describe('the order form of a developer', () => {
     expect(
       screen.getByText('you + team-a (set by your role)'),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Teardown|Delete|Secret namespace/)).toBeNull();
+    expect(screen.getByText('Delete (set by your role)')).toBeInTheDocument();
+    expect(screen.queryByText(/Secret namespace/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
@@ -321,12 +372,46 @@ describe('the order form of a platform engineer', () => {
       /Storage target/,
       /Teardown policy/,
       /Region/,
-      /Ordered for/,
     ]) {
       expect(screen.getByRole('button', { name: select })).toBeInTheDocument();
     }
+    // An admin may order for anyone (anyOwner): free text, no line.
+    expect(
+      screen.getByRole('textbox', { name: /Ordered for/ }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/^Fixed for this order:/)).toBeNull();
     expect(screen.queryByText(/^Visible to:/)).toBeNull();
     expect(screen.queryByText(/Secret namespace/)).toBeNull();
+  });
+});
+
+describe('the owner as claim-machinery-api v0.45.0 lists it', () => {
+  it('shows one allowed owner (the orderer) as a line, not sent', async () => {
+    const { onCreate } = await renderForm(withOwner(['user:default/dev1']));
+    await screen.findByRole('textbox', { name: /Name/ });
+    expect(screen.getByText('Visible to: you')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ordered for/ })).toBeNull();
+
+    fireEvent.change(screen.getByRole('textbox', { name: /Name/ }), {
+      target: { value: 'dev-logs' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText('dev-logs')).toBeInTheDocument();
+    expect(screen.getByText('you')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate).toHaveBeenCalledWith({
+      template: 'bucket',
+      params: { name: 'dev-logs' },
+    });
+  });
+
+  it('keeps the picker for several allowed owners', async () => {
+    await renderForm(withOwner(['user:default/dev1', 'group:default/team-a']));
+    await screen.findByRole('textbox', { name: /Name/ });
+    expect(
+      screen.getByRole('button', { name: /Ordered for/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Visible to:/)).toBeNull();
   });
 });

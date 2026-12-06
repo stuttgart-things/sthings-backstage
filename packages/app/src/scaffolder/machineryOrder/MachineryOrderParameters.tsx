@@ -427,8 +427,11 @@ export function withRequiredPrefixes(
 
 /**
  * How the form shows an owner parameter (identity: owner) without a
- * choice: fixed by the role, or neither allowedOwners nor anyOwner (only
- * the orderer). Undefined when the user picks the owner.
+ * choice: fixed by the role (also when hidden, see evaluateSchema), or
+ * at most one allowed owner and no anyOwner (claim-machinery-api lists
+ * the caller's own user ref for everyone, so one entry is only the
+ * orderer; the value stays empty and the service sets it). Undefined when
+ * the user picks the owner among several.
  */
 export function ownerLine(
   f: Pick<FieldState, 'parameter' | 'display'>,
@@ -437,7 +440,7 @@ export function ownerLine(
   if (p.identity !== 'owner' || f.display === 'none') return undefined;
   let value: unknown;
   if (f.display === 'readonly') value = p.default;
-  else if (p.anyOwner || p.allowedOwners?.length) return undefined;
+  else if (p.anyOwner || (p.allowedOwners?.length ?? 0) > 1) return undefined;
   const v = asText(value).trim();
   return {
     text: PARAMETER_MESSAGES.visibleTo(ownerText(v)),

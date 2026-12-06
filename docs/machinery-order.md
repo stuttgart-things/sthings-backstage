@@ -314,10 +314,10 @@ values in the form (`effectiveSchema.ts`):
 | `showWhen` | The input is shown only while the condition matches; its value is not sent otherwise (it comes back while the field stays on screen) |
 | `enumWhen` | The choices are narrowed by the controlling value; a value no longer allowed is replaced by the first allowed one (a list keeps its allowed items), with a note on the input when the user had picked it. A value filled in this way gives way to the default again when the controlling value (e.g. the cluster) changes |
 | `enum` | A select; `multiselect` or `type: array` a multiple select; `allowRandom` adds "Random", which picks an allowed value at once. A single select whose only allowed value is the one it has (also after `enumWhen`) goes into the summary line instead (#337) |
-| `fixed` | One summary line below the inputs for all of them, `Fixed for this order: Storage target: s3 · Region: eu` (#337); the fixed value is sent, whatever the form held |
-| `hidden` | Not shown, also when `fixed` (claim-machinery-api#179 emits the two separately); its default (or fixed value) applies |
+| `fixed` | One summary line below the inputs for all of them, `Fixed for this order: Storage target: s3 · Region: eu` (#337), also when `hidden` is set as well: claim-machinery-api up to v0.45.0 marks every profile-fixed parameter hidden too, and a profile's `hidden` as fixed, so until claim-machinery-api#179 such a field is listed rather than sent unseen; the fixed value is sent, whatever the form held |
+| `hidden` | Not shown, unless `fixed` as well (see `fixed`; once claim-machinery-api#179 emits the two separately, `hidden` wins again); its default applies |
 | `identity: user` | Read-only ("Set from your sign-in"); no value is sent, the service sets it from the login |
-| `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner`. Without a choice (`fixed`, or neither `allowedOwners` nor `anyOwner`) no picker but one line, `Visible to: you + team-a` with "team-a can also cancel and tear it down." (`Visible to: you` without a group) |
+| `identity: owner` | A select of `allowedOwners` (empty: yourself) when it has several entries; free text with `anyOwner`. Without a choice no picker but one line: `fixed` (also when `hidden`) gives `Visible to: you + team-a` with "team-a can also cancel and tear it down."; at most one `allowedOwners` entry (claim-machinery-api lists the caller's own ref for everyone, so one entry is the orderer) gives `Visible to: you`, and no value is sent |
 | `management_cluster` | Takes the picked management cluster (see `clusterField`) for `showWhen`/`enumWhen`, as the service sets it from the order's cluster; never sent, also when fixed; if not hidden, shown read-only with the picked cluster (else its default) |
 | `order_id`, `source_path`, `environment_config` | Set by the service; never sent, also when fixed (the service refuses an order that sets them); if not hidden, shown read-only without its value (a fixed one with its value, "Set by your role") |
 | `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list; a number parameter is sent as a number, also from an enum |
@@ -433,7 +433,7 @@ that takes effect:
 | `identity: owner` | Who sees the order: `you`, `you + team-a` for a group (with `(set by your role)` when fixed) |
 | `management_cluster` | The picked (or placement) cluster, else its default |
 | `order_id`, `source_path`, `environment_config` | `Set when the order is placed` |
-| `hidden`, or `showWhen` not matching | Left out |
+| `hidden` without `fixed`, or `showWhen` not matching | Left out |
 
 Rows are titled with the parameter's title; one whose title another row
 already has is prefixed with the field's title (`Parameters: Name`).
