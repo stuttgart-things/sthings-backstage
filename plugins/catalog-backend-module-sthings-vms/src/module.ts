@@ -12,10 +12,12 @@ import {
   MachineryOrderEntityProvider,
 } from './machinery';
 import { SthingsVmEntityProvider } from './provider';
+import { CachedClaimSource, ClaimOwnerIndex } from './claimOwner';
 import {
   createVmSource,
   VMS_CONFIG_KEY as CONFIG_KEY,
 } from './sources/factory';
+
 const CLUSTERS_CONFIG_KEY = 'catalog.providers.sthingsClusters';
 
 const CLUSTER_SCHEDULE: SchedulerServiceTaskScheduleDefinition = {
@@ -81,6 +83,24 @@ export default createBackendModule({
           return;
         }
 
+        // The claims of every machinery instance, shared by its order
+        // provider and the VM providers (owner of a VM from its claim, #338).
+        const claimSources = new Map<string, CachedClaimSource>();
+        for (const providerId of providersConfig.keys()) {
+          const c = providersConfig.getConfig(providerId);
+          if (c.getString('type') !== 'machinery') continue;
+          claimSources.set(
+            providerId,
+            new CachedClaimSource(
+              new MachineryClaimSource({
+                endpoint: c.getString('endpoint'),
+                kinds: c.getOptionalStringArray('kinds'),
+                caCert: c.getOptionalString('caCert'),
+              }),
+            ),
+          );
+        }
+
         for (const providerId of providersConfig.keys()) {
           const c = providersConfig.getConfig(providerId);
           const type = c.getString('type');
@@ -94,11 +114,7 @@ export default createBackendModule({
           if (type === 'machinery') {
             const endpoint = c.getString('endpoint');
             const orders = new MachineryOrderEntityProvider(
-              new MachineryClaimSource({
-                endpoint,
-                kinds: c.getOptionalStringArray('kinds'),
-                caCert: c.getOptionalString('caCert'),
-              }),
+              claimSources.get(providerId)!,
               {
                 providerId,
                 system: c.getString('system'),
@@ -133,7 +149,17 @@ export default createBackendModule({
               lifecycle: c.getOptionalString('lifecycle') ?? 'production',
             },
             logger,
-            { exclude: c.getOptionalStringArray('exclude') },
+            {
+              exclude: c.getOptionalStringArray('exclude'),
+              claimOwners: claimOwnersFor(
+                providerId,
+                c.getOptionalBoolean('ownerFromClaims') ?? true,
+                c.getOptionalStringArray('claimProviders'),
+                claimSources,
+                schedule,
+                logger,
+              ),
+            },
           );
           catalog.addEntityProvider(provider);
 
@@ -149,6 +175,72 @@ export default createBackendModule({
     });
   },
 });
+
+/**
+ * The owner lookup of one VM provider: the claims of the machinery instances
+ * it reads (`claimProviders`, default all), each at most one VM refresh old.
+ * A VM is matched by hypervisor kind and VM name, not by lab: a machinery in
+ * one lab builds VMs in another (LabDA's machinery builds LabUL Proxmox VMs).
+ * `ownerFromClaims: false` turns it off.
+ */
+export function claimOwnersFor(
+  providerId: string,
+  enabled: boolean,
+  names: string[] | undefined,
+  sources: Map<string, CachedClaimSource>,
+  schedule: SchedulerServiceTaskScheduleDefinition,
+  logger: LoggerService,
+): (() => Promise<ClaimOwnerIndex | undefined>) | undefined {
+  if (!enabled) return undefined;
+  for (const name of names ?? []) {
+    if (!sources.has(name)) {
+      throw new Error(
+        `${CONFIG_KEY}.${providerId}.claimProviders: ${name} is not a provider of type machinery`,
+      );
+    }
+  }
+  const picked = names
+    ? names.map(n => sources.get(n)!)
+    : [...sources.values()];
+  if (picked.length === 0) return undefined;
+  const maxAgeMs = durationMs(schedule.frequency) ?? 10 * 60 * 1000;
+  return async () => {
+    const lists = await Promise.all(
+      picked.map(s =>
+        s.recentClaims(maxAgeMs, e =>
+          logger.warn(
+            `sthings-vms:${providerId}: machinery claims unavailable, using the last list: ${e.message}`,
+          ),
+        ),
+      ),
+    );
+    if (lists.every(l => l === undefined)) return undefined;
+    return new ClaimOwnerIndex(
+      lists.flatMap(l => l ?? []),
+      logger,
+    );
+  };
+}
+
+/** A schedule frequency in ms, if it is a plain duration. */
+export function durationMs(
+  frequency: SchedulerServiceTaskScheduleDefinition['frequency'],
+): number | undefined {
+  if (!frequency || typeof frequency !== 'object' || 'cron' in frequency) {
+    return undefined;
+  }
+  if ('trigger' in frequency) return undefined;
+  const asDuration = frequency as { toMillis?: () => number };
+  if (typeof asDuration.toMillis === 'function') return asDuration.toMillis();
+  const f = frequency as Record<string, number | undefined>;
+  const ms =
+    (f.milliseconds ?? 0) +
+    (f.seconds ?? 0) * 1e3 +
+    (f.minutes ?? 0) * 6e4 +
+    (f.hours ?? 0) * 3.6e6 +
+    (f.days ?? 0) * 8.64e7;
+  return ms > 0 ? ms : undefined;
+}
 
 /**
  * The scheduler logs a failed task's error as `{}`, hiding e.g. a vCenter

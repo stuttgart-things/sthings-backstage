@@ -4,6 +4,7 @@ import {
   Entity,
 } from '@backstage/catalog-model';
 import { VmRecord } from './types';
+import { claimRef, VM_CLAIM_ANNOTATION, VmClaim } from './claimOwner';
 
 export const VM_ANNOTATION_PREFIX = 'vm.stuttgart-things.com';
 
@@ -37,8 +38,17 @@ export function toTag(value: string): string {
  * Shapes a VM into a Resource entity. Name, annotations and tags match the
  * hand-maintained entities in stuttgart-things `catalog/vms/` so those can be
  * replaced without the entity refs changing.
+ *
+ * With the machinery claim that built the VM, the entity is owned by whoever
+ * the claim was ordered for, names the claim in
+ * `machinery.stuttgart-things.com/claim` and is a `dependencyOf` its order
+ * entity (#338); without one it gets the configured owner.
  */
-export function vmToEntity(vm: VmRecord, defaults: EntityDefaults): Entity {
+export function vmToEntity(
+  vm: VmRecord,
+  defaults: EntityDefaults,
+  claim?: VmClaim,
+): Entity {
   const location = `sthings-vms:${defaults.providerId}`;
 
   const annotations: Record<string, string> = {
@@ -54,6 +64,7 @@ export function vmToEntity(vm: VmRecord, defaults: EntityDefaults): Entity {
     annotations[`${VM_ANNOTATION_PREFIX}/memory-mib`] = String(vm.memoryMiB);
   }
   if (vm.os) annotations[`${VM_ANNOTATION_PREFIX}/os`] = vm.os;
+  if (claim) annotations[VM_CLAIM_ANNOTATION] = claimRef(claim);
 
   const description = vmDescription(vm);
 
@@ -88,8 +99,11 @@ export function vmToEntity(vm: VmRecord, defaults: EntityDefaults): Entity {
     spec: {
       type: vm.template ? 'vm-template' : 'vm',
       lifecycle: defaults.lifecycle,
-      owner: defaults.owner,
+      owner: claim?.owner ?? defaults.owner,
       system: defaults.system,
+      ...(claim && {
+        dependencyOf: [`resource:default/${claim.orderEntity}`],
+      }),
     },
   };
 }

@@ -114,6 +114,17 @@ export interface Config {
            * template -- and for templates nobody can delete.
            */
           exclude?: string[];
+          /**
+           * VM sources: take a VM's owner from the machinery claim that built
+           * it (claim owner, else requester; sthings-backstage#338). Default
+           * true; VMs without a claim keep `owner`.
+           */
+          ownerFromClaims?: boolean;
+          /**
+           * VM sources: the `type: machinery` providers whose claims are read
+           * for the owner. Default: all of them.
+           */
+          claimProviders?: string[];
           /** System entity the VMs belong to, e.g. `labul`. */
           system: string;
           /** Owner entity ref. Defaults to `team-infrastructure`. */

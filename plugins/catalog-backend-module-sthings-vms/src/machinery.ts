@@ -24,6 +24,8 @@ export interface MachineryResource {
   statusMessage?: string;
   creationTimestamp?: string;
   annotations?: Record<string, string>;
+  /** The claim's spec, if machinery returns it (`vm.name`: the VM's name). */
+  spec?: { vm?: { name?: string } };
 }
 
 /** Claim annotations the order templates write (create-vm). */
@@ -106,10 +108,23 @@ export class MachineryClaimSource {
 }
 
 /** `user:default/biff` stays; `biff` becomes `user:default/biff`. */
-function asOwnerRef(value: string | undefined): string | undefined {
+export function asOwnerRef(value: string | undefined): string | undefined {
   const v = value?.trim();
   if (!v) return undefined;
   return v.includes(':') ? v.toLowerCase() : `user:default/${v.toLowerCase()}`;
+}
+
+/** Entity name of a claim's order: `<claim>[-<namespace>]-order`. */
+export function orderEntityName(
+  claim: Pick<MachineryResource, 'name' | 'namespace'>,
+): string {
+  const namespace =
+    claim.namespace && claim.namespace !== 'default'
+      ? claim.namespace
+      : undefined;
+  return toEntityName(
+    [claim.name, namespace, 'order'].filter(Boolean).join('-'),
+  );
 }
 
 /**
@@ -195,9 +210,7 @@ export function claimToEntity(
     apiVersion: 'backstage.io/v1alpha1',
     kind: 'Resource',
     metadata: {
-      name: toEntityName(
-        [claim.name, namespace, 'order'].filter(Boolean).join('-'),
-      ),
+      name: orderEntityName(claim),
       title: claim.name,
       description,
       annotations,
@@ -228,7 +241,7 @@ export class MachineryOrderEntityProvider implements EntityProvider {
   private connection?: EntityProviderConnection;
 
   constructor(
-    private readonly source: Pick<MachineryClaimSource, 'listClaims'>,
+    private readonly source: { listClaims(): Promise<MachineryResource[]> },
     private readonly defaults: MachineryOrderDefaults,
     private readonly logger: LoggerService,
   ) {}

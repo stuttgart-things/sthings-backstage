@@ -1,5 +1,6 @@
 import { excludeMatcher, SthingsVmEntityProvider } from './provider';
 import { VmSource } from './types';
+import { ClaimOwnerIndex } from './claimOwner';
 
 const logger = {
   debug: jest.fn(),
@@ -136,5 +137,94 @@ describe('excludeMatcher', () => {
 
   it('matches nothing without patterns', () => {
     expect(excludeMatcher([])('anything')).toBe(false);
+  });
+});
+
+describe('SthingsVmEntityProvider: owner from machinery claims (#338)', () => {
+  const vms: VmSource = {
+    listVms: async () => [
+      {
+        name: 'biff',
+        cloud: 'proxmox',
+        template: false,
+        tags: [],
+        annotations: {},
+      },
+      {
+        name: 'other',
+        cloud: 'proxmox',
+        template: false,
+        tags: [],
+        annotations: {},
+      },
+      {
+        name: 'biff',
+        cloud: 'proxmox',
+        template: true,
+        tags: [],
+        annotations: {},
+      },
+    ],
+  };
+  const index = new ClaimOwnerIndex([
+    {
+      kind: 'NativeProxmoxVM',
+      name: 'biff-vm',
+      namespace: 'default',
+      ready: true,
+      annotations: {
+        'stuttgart-things.com/source-path': 'orders/biff.yaml',
+        'stuttgart-things.com/requested-by': 'user:default/biff',
+        'stuttgart-things.com/owner': 'group:default/hill-valley',
+      },
+    },
+  ]);
+
+  async function sync(
+    claimOwners?: () => Promise<ClaimOwnerIndex | undefined>,
+  ) {
+    const connection = { applyMutation: jest.fn(), refresh: jest.fn() };
+    const provider = new SthingsVmEntityProvider(vms, defaults, logger as any, {
+      claimOwners,
+    });
+    await provider.connect(connection);
+    await provider.refresh();
+    return connection.applyMutation.mock.calls[0][0].entities.map(
+      (e: any) => e.entity,
+    );
+  }
+
+  it('owns an ordered VM by whoever it was ordered for', async () => {
+    const [biff, other, template] = await sync(async () => index);
+    expect(biff.spec.owner).toBe('group:default/hill-valley');
+    expect(biff.spec.dependencyOf).toEqual(['resource:default/biff-vm-order']);
+    expect(
+      biff.metadata.annotations['machinery.stuttgart-things.com/claim'],
+    ).toBe('NativeProxmoxVM/default/biff-vm');
+    // No claim: the default owner, no relation.
+    expect(other.spec.owner).toBe('team-infrastructure');
+    expect(other.spec.dependencyOf).toBeUndefined();
+    // A template is never built by a claim.
+    expect(template.spec.owner).toBe('team-infrastructure');
+  });
+
+  it('keeps default owners when the claims are unknown or fail', async () => {
+    for (const owners of [
+      undefined,
+      async () => undefined,
+      async () => {
+        throw new Error('machinery down');
+      },
+    ]) {
+      const entities = await sync(owners);
+      expect(entities.map((e: any) => e.spec.owner)).toEqual([
+        'team-infrastructure',
+        'team-infrastructure',
+        'team-infrastructure',
+      ]);
+    }
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('machinery down'),
+    );
   });
 });
