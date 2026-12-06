@@ -1,3 +1,10 @@
+# [1.56.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.55.0...v1.56.0) (2026-12-06)
+
+
+### Features
+
+* **app:** owner picker leaves out the orderer's own ref ([#343](https://github.com/stuttgart-things/sthings-backstage/issues/343)) ([#347](https://github.com/stuttgart-things/sthings-backstage/issues/347)) ([722254e](https://github.com/stuttgart-things/sthings-backstage/commit/722254e37a8ab232a3496a253de10fe4dd0eca86))
+
 # [1.55.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.54.0...v1.55.0) (2026-12-06)
 
 
