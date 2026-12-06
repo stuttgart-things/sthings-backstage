@@ -456,20 +456,24 @@ index once that lab has ordering configured (an image with the
 would be broken. Once every lab has it, it moves to the index the labs
 share.
 
-| Step | Field | Value |
-|---|---|---|
-| Template | `MachineryOrderTemplatePicker`, `MachineryOrderClusterPicker` (`templateField: template`) | `template`: the template name; `managementCluster`: the cluster name, or `placed by the order service` for users who do not pick it |
-| Parameters | `MachineryOrderParameters` (`templateField: template`) | `params`: the parameter object; sets the secret `orderToken` |
-| Reason | text | `reason` (optional, at most 500 characters) |
+One page, **Order**, plus the review:
 
-**Fewer pages (#337).** The parameter field may sit on the same page as the
+| Property | Field | Value |
+|---|---|---|
+| `template` | `MachineryOrderTemplatePicker` | The template name |
+| `managementCluster` | `MachineryOrderClusterPicker` (`templateField: template`) | The cluster name, or `placed by the order service` for users who do not pick it |
+| `params` | `MachineryOrderParameters` (`templateField: template`) | The parameter object; sets the secret `orderToken` |
+| `reason` | text | Optional, at most 500 characters |
+
+**One page (#337).** The parameter field sits on the same page as the
 template and cluster pickers (`templateField` and `clusterField` are read
-from the form data of all steps), so the whole order fits on one page plus
-the review: template, management cluster (a picker only for platform users),
-parameters and reason. For a developer whose role fixes most values the
-page is then the template, the name and the fields the profile leaves open.
-The copy below is the template as backstage-resources has it today (three
-pages); merging its steps is a change there.
+from the form data of all steps, so it also works on a later page), so the
+whole order fits on one page plus the review: template, management cluster
+(a picker only for platform users), parameters and reason. For a developer
+whose role fixes most values the page is then the template, the name and
+the fields the profile leaves open.
+The order-from-catalog template in backstage-resources is laid out this
+way (backstage-resources#100); the copy below follows it.
 
 The cluster picker sits next to the template picker, so it stays mounted
 while the template changes and drops a cluster picked for another template.
@@ -510,13 +514,12 @@ metadata:
   annotations:
     # Opens this template to every developer (sthings-backstage permission
     # policy: without it only platform-team, and holders of the order-role
-    # named on a template, see it). What a user may
-    # actually order is decided by the order service from the user's roles:
-    # the template list, the parameters and the clusters are already reduced
-    # per caller.
+    # named on a template, see it) and, with order-role "*", to every holder
+    # of any order role, including users without a developer group. What a
+    # user may actually order is decided by the order service from the
+    # user's roles: the template list, the parameters and the clusters are
+    # already reduced per caller.
     backstage.stuttgart-things.com/audience: developers
-    # Opens it to every unlock role too (order-* groups), also to users
-    # without a developer group.
     backstage.stuttgart-things.com/order-role: "*"
   tags:
     - machinery
@@ -542,16 +545,25 @@ spec:
   # the form is broken; with the fields but without machineryOrder.* they say
   # that ordering is not configured.
   #
+  # One page plus the review (sthings-backstage#337): template, management
+  # cluster, parameters and reason together. The parameter field reads
+  # templateField from the form data of all steps, so it works on the same
+  # page as the pickers (sthings-backstage 1.55.0 or later); for a developer
+  # whose role fixes most values the page is the template, the name and
+  # the fields the profile leaves open.
+  #
   # The management cluster is required here, although the action treats it
   # as optional (unset: the service's default cluster). The picker refuses an
-  # empty value, and the user should see where the order goes. It sits next
+  # empty value, and the user should see where the order goes; only platform
+  # users pick it, everyone else sees the placement read-only. It sits next
   # to the template, so the picker stays mounted while the template changes
   # and drops a cluster picked for another template.
   parameters:
-    - title: Template
+    - title: Order
       required:
         - template
         - managementCluster
+        - params
       properties:
         template:
           title: Template
@@ -567,11 +579,6 @@ spec:
           ui:field: MachineryOrderClusterPicker
           ui:options:
             templateField: template
-
-    - title: Parameters
-      required:
-        - params
-      properties:
         params:
           title: Parameters
           type: object
@@ -579,9 +586,6 @@ spec:
           ui:field: MachineryOrderParameters
           ui:options:
             templateField: template
-
-    - title: Reason
-      properties:
         reason:
           title: Reason
           type: string
