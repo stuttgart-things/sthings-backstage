@@ -332,10 +332,12 @@ describe('MachineryOrderParameters: rendering per schema', () => {
         allowedOwners: ['user:default/me', 'group:default/team'],
       },
       () =>
+        // Without the identity API the own ref is not known: unfiltered;
+        // groups by their name (#343).
         expect(optionsOf(/Owner/)).toEqual([
           'Yourself',
           'user:default/me',
-          'group:default/team',
+          'team',
         ]),
     ],
     [

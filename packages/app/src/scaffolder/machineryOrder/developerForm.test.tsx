@@ -10,7 +10,7 @@ import {
   renderInTestApp,
   TestApiProvider,
 } from '@backstage/test-utils';
-import { configApiRef } from '@backstage/core-plugin-api';
+import { configApiRef, identityApiRef } from '@backstage/core-plugin-api';
 import { SecretsContextProvider } from '@backstage/plugin-scaffolder-react';
 import { Stepper } from '@backstage/plugin-scaffolder-react/alpha';
 import { oidcAuthApiRef } from '../../apis';
@@ -19,6 +19,8 @@ import { CatalogTemplate, TemplateParameter } from './effectiveSchema';
 import {
   MachineryOrderParameters,
   machineryOrderParametersValidation,
+  offersYourself,
+  otherOwners,
   ownerLine,
   ownerText,
   requiredPrefix,
@@ -123,6 +125,43 @@ describe('owner', () => {
     expect(
       ownerLine({ parameter: { name: 'x' }, display: 'input' }),
     ).toBeUndefined();
+  });
+
+  it('leaves the own ref out of the choices once it is known (#343)', () => {
+    const owner: TemplateParameter = {
+      name: 'owner',
+      identity: 'owner',
+      allowedOwners: ['user:default/Dev1', 'group:default/team-a'],
+    };
+    expect(otherOwners(owner)).toEqual(owner.allowedOwners);
+    expect(otherOwners(owner, 'user:default/dev1')).toEqual([
+      'group:default/team-a',
+    ]);
+    expect(offersYourself(owner, 'user:default/dev1')).toBe(true);
+    // A profile that allows only groups: no "Yourself".
+    expect(
+      offersYourself(
+        { ...owner, allowedOwners: ['group:default/team-a'] },
+        'user:default/dev1',
+      ),
+    ).toBe(false);
+    expect(
+      offersYourself({ ...owner, allowedOwners: [] }, 'user:default/dev1'),
+    ).toBe(true);
+    // One group besides the orderer is a choice.
+    expect(
+      ownerLine({ parameter: owner, display: 'input' }, 'user:default/dev1'),
+    ).toBeUndefined();
+    // Only the orderer: a line.
+    expect(
+      ownerLine(
+        {
+          parameter: { ...owner, allowedOwners: ['user:default/dev1'] },
+          display: 'input',
+        },
+        'user:default/dev1',
+      ),
+    ).toEqual({ text: 'Visible to: you', note: undefined });
   });
 });
 
@@ -263,6 +302,16 @@ async function renderForm(params: TemplateParameter[]) {
           new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
         ],
         [oidcAuthApiRef, { getAccessToken: jest.fn(async () => 't') }],
+        [
+          identityApiRef,
+          {
+            getBackstageIdentity: jest.fn(async () => ({
+              type: 'user' as const,
+              userEntityRef: 'user:default/dev1',
+              ownershipEntityRefs: ['user:default/dev1'],
+            })),
+          },
+        ],
         [
           machineryOrderApiRef,
           {
@@ -409,9 +458,11 @@ describe('the owner as claim-machinery-api v0.45.0 lists it', () => {
   it('keeps the picker for several allowed owners', async () => {
     await renderForm(withOwner(['user:default/dev1', 'group:default/team-a']));
     await screen.findByRole('textbox', { name: /Name/ });
-    expect(
-      screen.getByRole('button', { name: /Ordered for/ }),
-    ).toBeInTheDocument();
+    const picker = screen.getByRole('button', { name: /Ordered for/ });
     expect(screen.queryByText(/^Visible to:/)).toBeNull();
+    // The own ref is "Yourself", not a second entry (#343).
+    fireEvent.mouseDown(picker);
+    const options = await screen.findAllByRole('option');
+    expect(options.map(o => o.textContent)).toEqual(['Yourself', 'team-a']);
   });
 });
