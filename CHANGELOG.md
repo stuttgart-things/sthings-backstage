@@ -1,3 +1,10 @@
+## [1.56.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.56.0...v1.56.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **app:** owner picker shows "Yourself" when chosen ([#349](https://github.com/stuttgart-things/sthings-backstage/issues/349)) ([f56feb4](https://github.com/stuttgart-things/sthings-backstage/commit/f56feb40497c006e668fc7d5d118e4550ea7cbbd)), closes [#343](https://github.com/stuttgart-things/sthings-backstage/issues/343)
+
 # [1.56.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.55.0...v1.56.0) (2026-12-06)
 
 
