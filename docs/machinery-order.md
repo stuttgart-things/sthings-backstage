@@ -313,15 +313,15 @@ values in the form (`effectiveSchema.ts`):
 |---|---|
 | `showWhen` | The input is shown only while the condition matches; its value is not sent otherwise (it comes back while the field stays on screen) |
 | `enumWhen` | The choices are narrowed by the controlling value; a value no longer allowed is replaced by the first allowed one (a list keeps its allowed items), with a note on the input when the user had picked it. A value filled in this way gives way to the default again when the controlling value (e.g. the cluster) changes |
-| `enum` | A select; `multiselect` or `type: array` a multiple select; `allowRandom` adds "Random", which picks an allowed value at once |
-| `fixed` | Read-only with its value ("Set by your role"); the fixed value is sent, whatever the form held |
-| `hidden` | Not shown; its default applies |
+| `enum` | A select; `multiselect` or `type: array` a multiple select; `allowRandom` adds "Random", which picks an allowed value at once. A single select whose only allowed value is the one it has (also after `enumWhen`) goes into the summary line instead (#337) |
+| `fixed` | One summary line below the inputs for all of them, `Fixed for this order: Storage target: s3 · Region: eu` (#337); the fixed value is sent, whatever the form held |
+| `hidden` | Not shown, also when `fixed` (claim-machinery-api#179 emits the two separately); its default (or fixed value) applies |
 | `identity: user` | Read-only ("Set from your sign-in"); no value is sent, the service sets it from the login |
-| `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner` |
+| `identity: owner` | A select of `allowedOwners` (empty: yourself); free text with `anyOwner`. Without a choice (`fixed`, or neither `allowedOwners` nor `anyOwner`) no picker but one line, `Visible to: you + team-a` with "team-a can also cancel and tear it down." (`Visible to: you` without a group) |
 | `management_cluster` | Takes the picked management cluster (see `clusterField`) for `showWhen`/`enumWhen`, as the service sets it from the order's cluster; never sent, also when fixed; if not hidden, shown read-only with the picked cluster (else its default) |
 | `order_id`, `source_path`, `environment_config` | Set by the service; never sent, also when fixed (the service refuses an order that sets them); if not hidden, shown read-only without its value (a fixed one with its value, "Set by your role") |
 | `type: boolean`, `number`, `array` | Checkbox, number input, comma-separated list; a number parameter is sent as a number, also from an enum |
-| `required`, `minLength`/`maxLength`, `pattern`, `profilePattern` | Checked on the input; shown once the input was changed or the step was refused |
+| `required`, `minLength`/`maxLength`, `pattern`, `profilePattern` | Checked on the input; shown once the input was changed or the step was refused. A required text parameter without default whose `profilePattern` requires a literal start (`^dev-`, `^dev-[a-z0-9-]+$`) gets that start filled in, so the user completes the name instead of being refused (#337); a pattern with `|` or a class or group first gives no prefix |
 
 Value: the parameter object for the action (`parameters`): the values given
 for parameters of the template, fixed values forced in, values of inactive
@@ -430,7 +430,7 @@ that takes effect:
 | Left empty, without a default | `Not set` (or `Set when the order is placed` with `valueFrom`) |
 | `fixed` | `<value> (set by your role)` |
 | `identity: user` | `Set from your sign-in` |
-| `identity: owner`, left empty | `Yourself` |
+| `identity: owner` | Who sees the order: `you`, `you + team-a` for a group (with `(set by your role)` when fixed) |
 | `management_cluster` | The picked (or placement) cluster, else its default |
 | `order_id`, `source_path`, `environment_config` | `Set when the order is placed` |
 | `hidden`, or `showWhen` not matching | Left out |
@@ -461,6 +461,15 @@ share.
 | Template | `MachineryOrderTemplatePicker`, `MachineryOrderClusterPicker` (`templateField: template`) | `template`: the template name; `managementCluster`: the cluster name, or `placed by the order service` for users who do not pick it |
 | Parameters | `MachineryOrderParameters` (`templateField: template`) | `params`: the parameter object; sets the secret `orderToken` |
 | Reason | text | `reason` (optional, at most 500 characters) |
+
+**Fewer pages (#337).** The parameter field may sit on the same page as the
+template and cluster pickers (`templateField` and `clusterField` are read
+from the form data of all steps), so the whole order fits on one page plus
+the review: template, management cluster (a picker only for platform users),
+parameters and reason. For a developer whose role fixes most values the
+page is then the template, the name and the fields the profile leaves open.
+The copy below is the template as backstage-resources has it today (three
+pages); merging its steps is a change there.
 
 The cluster picker sits next to the template picker, so it stays mounted
 while the template changes and drops a cluster picked for another template.

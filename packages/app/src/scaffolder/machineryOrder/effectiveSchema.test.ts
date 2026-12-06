@@ -481,7 +481,8 @@ describe('evaluateSchema', () => {
   it('shows a fixed field read-only and a hidden one not at all', () => {
     const ev = evaluateSchema(
       [
-        { name: 'lab', hidden: true, fixed: true, default: 'lab-a' },
+        { name: 'lab', fixed: true, default: 'lab-a' },
+        { name: 'region', hidden: true, fixed: true, default: 'eu' },
         { name: 'platform', hidden: true, default: 'p1' },
         { name: 'comment', type: 'string' },
       ],
@@ -489,10 +490,12 @@ describe('evaluateSchema', () => {
     );
     expect(ev.fields.map(f => [f.parameter.name, f.display, f.value])).toEqual([
       ['lab', 'readonly', 'lab-a'],
+      ['region', 'none', 'eu'],
       ['platform', 'none', 'p1'],
       ['comment', 'input', undefined],
     ]);
-    expect(ev.values).toEqual({ lab: 'lab-a' });
+    // A hidden fixed value is still sent.
+    expect(ev.values).toEqual({ lab: 'lab-a', region: 'eu' });
     expect(ev.valid).toBe(true);
   });
 });
