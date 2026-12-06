@@ -1,0 +1,51 @@
+---
+name: Unit Tests
+on:
+  push:
+    branches:
+      - main
+      - feat/*
+      - fix/*
+  pull_request:
+    branches:
+      - main
+      - feat/*
+      - fix/*
+
+# A newer push to the same PR or branch makes the older run pointless.
+concurrency:
+  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      # docker-build only runs tsc and build:backend, so a dependency update
+      # that breaks behaviour, not types, went through unnoticed. Few
+      # workers: with one per core, the app's jsdom suites run out of memory
+      # (workers SIGKILLed) and time out under load.
+      # The real-hypervisor test (live.real.test.ts) stays skipped: it needs
+      # LIVE_VM_CHECK=1 and lab credentials.
+      - name: Unit tests
+        run: yarn test --maxWorkers=2
+        env:
+          CI: true
