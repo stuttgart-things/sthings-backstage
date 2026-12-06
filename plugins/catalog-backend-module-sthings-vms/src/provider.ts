@@ -5,6 +5,7 @@ import {
 } from '@backstage/plugin-catalog-node';
 import { EntityDefaults, vmToEntity } from './entity';
 import { VmSource } from './types';
+import { ClaimOwnerIndex } from './claimOwner';
 
 export interface ProviderOptions {
   /**
@@ -12,6 +13,12 @@ export interface ProviderOptions {
    * `*` matches any run of characters; everything else is literal.
    */
   exclude?: string[];
+  /**
+   * The claims of the machinery instances, to take each VM's owner from the
+   * claim that built it (#338). Undefined when they are not known (no
+   * instance configured, or none answered yet): VMs keep the default owner.
+   */
+  claimOwners?: () => Promise<ClaimOwnerIndex | undefined>;
 }
 
 /**
@@ -38,6 +45,7 @@ export function excludeMatcher(patterns: string[]): (name: string) => boolean {
 export class SthingsVmEntityProvider implements EntityProvider {
   private connection?: EntityProviderConnection;
   private readonly excluded: (name: string) => boolean;
+  private readonly claimOwners?: () => Promise<ClaimOwnerIndex | undefined>;
 
   constructor(
     private readonly source: VmSource,
@@ -46,6 +54,7 @@ export class SthingsVmEntityProvider implements EntityProvider {
     options: ProviderOptions = {},
   ) {
     this.excluded = excludeMatcher(options.exclude ?? []);
+    this.claimOwners = options.claimOwners;
   }
 
   getProviderName(): string {
@@ -65,16 +74,26 @@ export class SthingsVmEntityProvider implements EntityProvider {
     const all = await this.source.listVms();
     const vms = all.filter(vm => !this.excluded(vm.name));
     const locationKey = this.getProviderName();
-    await this.connection.applyMutation({
-      type: 'full',
-      entities: vms.map(vm => ({
-        entity: vmToEntity(vm, this.defaults),
-        locationKey,
-      })),
+    // Owners from the claims never fail the sync: without them, VMs keep the
+    // default owner.
+    let owners: ClaimOwnerIndex | undefined;
+    try {
+      owners = await this.claimOwners?.();
+    } catch (e) {
+      this.logger.warn(
+        `${locationKey}: owners from machinery claims unavailable: ${(e as Error).message}`,
+      );
+    }
+    let fromClaims = 0;
+    const entities = vms.map(vm => {
+      const claim = vm.template ? undefined : owners?.lookup(vm.cloud, vm.name);
+      if (claim) fromClaims++;
+      return { entity: vmToEntity(vm, this.defaults, claim), locationKey };
     });
+    await this.connection.applyMutation({ type: 'full', entities });
     const skipped = all.length - vms.length;
     this.logger.info(
-      `${locationKey}: synced ${vms.length} VMs${skipped ? `, excluded ${skipped}` : ''}`,
+      `${locationKey}: synced ${vms.length} VMs${skipped ? `, excluded ${skipped}` : ''}${fromClaims ? `, ${fromClaims} owned per machinery claim` : ''}`,
     );
   }
 }

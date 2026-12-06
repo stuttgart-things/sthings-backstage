@@ -44,3 +44,12 @@ export {
 export type { MachineryResource, MachineryOrderDefaults } from './machinery';
 export type { EntityDefaults } from './entity';
 export type { VmRecord, VmSource } from './types';
+export {
+  CachedClaimSource,
+  ClaimOwnerIndex,
+  claimCloud,
+  claimVmName,
+  CLAIM_VM_NAME_ANNOTATION,
+  VM_CLAIM_ANNOTATION,
+} from './claimOwner';
+export type { VmClaim } from './claimOwner';

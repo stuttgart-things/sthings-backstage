@@ -342,6 +342,43 @@ Entities are `Resource`s of type `machinery-order`, named `<claim>-order`:
 machinery returns only annotations under `stuttgart-things.com/`, which is why
 the claim carries `stuttgart-things.com/owner` and not a `backstage.` key.
 
+### Owner of ordered VMs
+
+A VM built by a machinery claim is owned like the claim's `<claim>-order`
+entity: by the claim's `stuttgart-things.com/owner`, else its
+`stuttgart-things.com/requested-by` (#338). Whoever ordered a VM then finds
+the VM entity itself under **Owned**, not only the order. VMs without such a
+claim, and VM templates, keep the configured `owner`.
+
+The claims are those of the `type: machinery` providers of the same instance,
+read through the order provider's client (no extra request while its list is
+fresher than one VM refresh). A VM entity and a claim match when:
+
+- the claim's kind builds on the VM's source: `NativeProxmoxVM` ↔ `proxmox`,
+  `NativeVsphereVM` ↔ `vsphere`, a kind containing `Harvester` ↔ `harvester`
+  (a claim kind the order provider does not list, see `kinds`, is not read);
+- the claim's VM name is the VM's name: `spec.vm.name` if machinery returns
+  it, else the claim annotation `stuttgart-things.com/vm-name`, else the claim
+  name without its `-vm` suffix (create-vm names the claim of VM `biff`
+  `biff-vm`).
+
+The lab is not part of the match: LabDA's machinery builds LabUL Proxmox VMs
+too (`sbx-labul`). A VM two claims match keeps the default owner, with a
+warning. A matched VM entity also gets
+`machinery.stuttgart-things.com/claim: <kind>/<namespace>/<name>` and
+`spec.dependencyOf: [resource:default/<claim>-order]`.
+
+If machinery cannot be read, the last list it returned is used; if it never
+answered, VMs keep the default owner. The VM sync itself never fails for it.
+
+```yaml
+proxmox-labul:
+  type: proxmox
+  # ...
+  # ownerFromClaims: true                 # default; false = always `owner`
+  # claimProviders: [machinery-labul]     # default: every machinery provider
+```
+
 ### Leaving VMs out
 
 ```yaml
@@ -448,6 +485,7 @@ backend.add(
 ## Not done yet
 
 - Owner from Proxmox tags (`se-<kürzel>` → user/group) and the optional Git
-  intent file per VM from the #3048 design comment. Today every VM gets the
-  configured `owner`.
+  intent file per VM from the #3048 design comment. Today a VM gets the
+  configured `owner` unless a machinery claim built it
+  ([Owner of ordered VMs](#owner-of-ordered-vms)).
 - vSphere tags. Harvester VM templates and images.
