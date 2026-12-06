@@ -1,3 +1,10 @@
+# [1.53.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.52.0...v1.53.0) (2026-12-06)
+
+
+### Features
+
+* **machinery-order:** management cluster picker only for platform users ([#339](https://github.com/stuttgart-things/sthings-backstage/issues/339)) ([d6e4879](https://github.com/stuttgart-things/sthings-backstage/commit/d6e4879d7de88cdfaca37382db926e4a24d7accb)), closes [#336](https://github.com/stuttgart-things/sthings-backstage/issues/336)
+
 # [1.52.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.51.0...v1.52.0) (2026-12-05)
 
 
