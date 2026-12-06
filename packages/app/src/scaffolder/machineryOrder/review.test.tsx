@@ -79,7 +79,7 @@ describe('reviewRows', () => {
       Note: 'Not set',
       Lab: 'lab-a (set by your role)',
       'Requested by': 'Set from your sign-in',
-      'Ordered for': 'Yourself',
+      'Ordered for': 'you',
       'Order ID': 'Set when the order is placed',
       'Management cluster': 'mc-default (default)',
     });
@@ -104,7 +104,7 @@ describe('reviewRows', () => {
       Replicas: '3',
       Backup: 'true',
       'Developer user': 'dev (default)',
-      'Ordered for': 'group:default/a',
+      'Ordered for': 'you + a',
       'Management cluster': 'mc-a',
     });
   });

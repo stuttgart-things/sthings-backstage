@@ -73,7 +73,11 @@ export interface TemplateParameter {
   anyOwner?: boolean;
   showWhen?: Record<string, string[]>;
   enumWhen?: Record<string, Record<string, string[]>>;
-  /** Set by the role profile: hidden, default is the only accepted value. */
+  /**
+   * Set by the role profile: the default is the only accepted value. Shown
+   * read-only, also when `hidden` is set as well, until
+   * claim-machinery-api#179 emits the two separately (see FieldDisplay).
+   */
   fixed?: boolean;
   /** A role profile's pattern that applies in addition to `pattern`. */
   profilePattern?: string;
@@ -487,7 +491,13 @@ export function controllers(p: TemplateParameter): string[] {
  * How the form shows a parameter:
  *   - `input`: editable;
  *   - `readonly`: fixed by the caller's role profile, shown with its value;
- *   - `none`: not shown (inactive, or hidden by the template).
+ *   - `none`: not shown (inactive, or hidden without fixed).
+ *
+ * fixed wins over hidden for now: claim-machinery-api (up to v0.45.0)
+ * marks every profile-fixed parameter hidden as well, and a profile's
+ * hidden as fixed, so the two cannot be told apart; a fixed value the
+ * orderer cannot see would be sent unseen. Once claim-machinery-api#179
+ * emits hidden separately from fixed, hidden wins again (#337).
  */
 export type FieldDisplay = 'input' | 'readonly' | 'none';
 
@@ -536,10 +546,9 @@ export function evaluateSchema(
   const fields = params.map((p): FieldState => {
     const isActive = active[p.name];
     let display: FieldDisplay = 'none';
-    if (isActive) {
-      if (p.fixed) display = 'readonly';
-      else if (!p.hidden) display = 'input';
-    }
+    // fixed before hidden until claim-machinery-api#179 (see FieldDisplay).
+    if (isActive && p.fixed) display = 'readonly';
+    else if (isActive && !p.hidden) display = 'input';
     return {
       parameter: p,
       active: isActive,

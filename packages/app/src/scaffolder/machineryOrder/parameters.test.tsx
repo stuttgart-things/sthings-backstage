@@ -174,6 +174,10 @@ const settle = () => act(() => new Promise(r => setTimeout(r, 50)));
 const loaded = (label: RegExp | string = /Name/) =>
   screen.findByRole('textbox', { name: label });
 
+/** The summary line of fixed values, '' without one. */
+const summary = () =>
+  screen.queryByText(/^Fixed for this order:/)?.textContent ?? '';
+
 /** The options of a select, by its label. */
 function optionsOf(label: RegExp): string[] {
   fireEvent.mouseDown(screen.getByRole('button', { name: label }));
@@ -302,19 +306,11 @@ describe('MachineryOrderParameters: rendering per schema', () => {
       () => expect(screen.getByRole('checkbox', { name: 'SSH' })).toBeChecked(),
     ],
     [
-      'a fixed parameter read-only with its value',
-      {
-        name: 'lab',
-        title: 'Lab',
-        default: 'lab-a',
-        fixed: true,
-        hidden: true,
-      },
+      'a fixed parameter in the summary line with its value',
+      { name: 'lab', title: 'Lab', default: 'lab-a', fixed: true },
       () => {
-        const input = screen.getByRole('textbox', { name: 'Lab' });
-        expect(input).toBeDisabled();
-        expect(input).toHaveValue('lab-a');
-        expect(screen.getByText('Set by your role.')).toBeInTheDocument();
+        expect(screen.queryByRole('textbox', { name: 'Lab' })).toBeNull();
+        expect(summary()).toBe('Fixed for this order: Lab: lab-a');
       },
     ],
     [
@@ -459,8 +455,11 @@ describe('MachineryOrderParameters: errors on the inputs', () => {
     const { update } = renderField();
     await loaded();
     expect(screen.queryByText('Is required')).not.toBeInTheDocument();
-    update({ rawErrors: ['Name: is required'] });
-    expect(await screen.findByText('Is required')).toBeInTheDocument();
+    // The name holds the pre-filled prefix of the role (#337).
+    update({ rawErrors: ['Name: needs at least 8 characters'] });
+    expect(
+      await screen.findByText('Needs at least 8 characters'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -870,8 +869,13 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
       orderApi: bucketApi(),
       props: onCluster('mc-b'),
     });
-    await screen.findByRole('button', { name: /Provider config/ });
-    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+    // Only one value is left: shown in the summary line, not as a select.
+    await waitFor(() =>
+      expect(summary()).toBe('Fixed for this order: Provider config: store-b'),
+    );
+    expect(
+      screen.queryByRole('button', { name: /Provider config/ }),
+    ).toBeNull();
     await waitFor(() =>
       expect(lastValue()).toEqual({ provider_config: 'store-b' }),
     );
@@ -922,8 +926,13 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
       orderApi: api({ getTemplate: jest.fn(async () => placed) }),
       props: onCluster(MANAGEMENT_CLUSTER_PLACED_BY_SERVICE),
     });
-    await screen.findByRole('button', { name: /Provider config/ });
-    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+    // Only one value is left: shown in the summary line, not as a select.
+    await waitFor(() =>
+      expect(summary()).toBe('Fixed for this order: Provider config: store-b'),
+    );
+    expect(
+      screen.queryByRole('button', { name: /Provider config/ }),
+    ).toBeNull();
     await waitFor(() =>
       expect(lastValue()).toEqual({ provider_config: 'store-b' }),
     );
@@ -965,7 +974,7 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
     await waitFor(() =>
       expect(lastValue()).toEqual({ provider_config: 'store-b' }),
     );
-    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+    expect(summary()).toBe('Fixed for this order: Provider config: store-b');
   });
 
   it('orderContext: the marker means the placement cluster, if any', () => {
@@ -1166,18 +1175,6 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
       '',
       'Set when the order is placed.',
     ],
-    [
-      'a fixed service parameter as fixed',
-      {
-        name: 'environment_config',
-        title: 'Environment',
-        default: 'env-a',
-        fixed: true,
-      },
-      'mc-b',
-      'env-a',
-      'Set by your role.',
-    ],
   ])(
     'shows %s read-only and sends nothing',
     async (_, param, cluster, text, note) => {
@@ -1197,6 +1194,25 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
       await waitFor(() => expect(lastValue()).toEqual({}));
     },
   );
+
+  it('shows a fixed service parameter in the summary line and sends nothing', async () => {
+    const one = template('one', [
+      {
+        name: 'environment_config',
+        title: 'Environment',
+        default: 'env-a',
+        fixed: true,
+      },
+    ]);
+    const { lastValue } = renderField({
+      orderApi: api({ getTemplate: jest.fn(async () => one) }),
+      props: onCluster('mc-b'),
+    });
+    await waitFor(() =>
+      expect(summary()).toBe('Fixed for this order: Environment: env-a'),
+    );
+    await waitFor(() => expect(lastValue()).toEqual({}));
+  });
 
   it('a required service parameter without default does not block', () => {
     expect(

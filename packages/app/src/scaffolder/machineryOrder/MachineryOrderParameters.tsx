@@ -164,6 +164,10 @@ export const PARAMETER_MESSAGES = {
   random: 'Random',
   valueFrom: 'Leave empty to have it set when the order is placed.',
   number: 'must be a number',
+  summary: 'Fixed for this order:',
+  visibleTo: (who: string) => `Visible to: ${who}`,
+  you: 'you',
+  teamCanCancel: (team: string) => `${team} can also cancel and tear it down.`,
 } as const;
 
 const label = (p: TemplateParameter) => p.title || p.name;
@@ -340,6 +344,122 @@ export function asText(v: unknown): string {
   if (v === undefined || v === null) return '';
   if (Array.isArray(v)) return v.map(String).join(', ');
   return String(v);
+}
+
+/** `group:default/team-a` -> `team-a`; other refs unchanged. */
+export function shortRef(ref: string): string {
+  return ref.replace(/^[a-z]+:default\//i, '');
+}
+
+/**
+ * Who sees an order with this owner value: "you" (the orderer), plus the
+ * group it is ordered for. A user ref other than the orderer is named.
+ */
+export function ownerText(value: unknown): string {
+  const v = asText(value).trim();
+  if (!v) return PARAMETER_MESSAGES.you;
+  if (/^group:/i.test(v)) return `${PARAMETER_MESSAGES.you} + ${shortRef(v)}`;
+  return shortRef(v);
+}
+
+/**
+ * The literal text a pattern requires at the start, e.g. `team-` of
+ * `^team-[a-z0-9-]+$`; '' when it requires none or it cannot be told
+ * (no `^`, an alternative `|`, a class or group first). A character with
+ * `?`, `*` or `{n}` after it ends the prefix before it; one with `+` after
+ * it is the last one.
+ */
+export function requiredPrefix(pattern: string | undefined): string {
+  if (!pattern || !pattern.startsWith('^') || pattern.includes('|')) {
+    return '';
+  }
+  let out = '';
+  let i = 1;
+  while (i < pattern.length) {
+    const c = pattern[i];
+    let lit: string;
+    let len = 1;
+    if (c === '\\') {
+      const n = pattern[i + 1];
+      if (!n || /[A-Za-z0-9]/.test(n)) break; // \d, \w, \z ...: not literal
+      lit = n;
+      len = 2;
+    } else if (/[A-Za-z0-9_\-:/@=,]/.test(c)) {
+      lit = c;
+    } else {
+      break;
+    }
+    const q = pattern[i + len];
+    if (q === '?' || q === '*' || q === '{') break;
+    out += lit;
+    if (q === '+') break;
+    i += len;
+  }
+  return out;
+}
+
+/**
+ * values with the required name prefix of the caller's role profile filled
+ * in (#337): a required text parameter without default whose
+ * `profilePattern` requires a literal start (see {@link requiredPrefix})
+ * gets that start while it is empty, so the user completes it instead of
+ * being refused. values is not modified.
+ */
+export function withRequiredPrefixes(
+  params: TemplateParameter[],
+  values: Values,
+  context: OrderContext = {},
+): Values {
+  let out = values;
+  for (const f of evaluateOrder(params, values, context).fields) {
+    const p = f.parameter;
+    if (f.display !== 'input' || !isEditable(p) || p.identity) continue;
+    if (f.allowed || (p.type && p.type !== 'string')) continue;
+    if (!p.required || hasDefault(p) || p.valueFrom) continue;
+    if (!isEmpty(values[p.name])) continue;
+    const prefix = requiredPrefix(p.profilePattern);
+    if (!prefix) continue;
+    if (out === values) out = { ...values };
+    out[p.name] = prefix;
+  }
+  return out;
+}
+
+/**
+ * How the form shows an owner parameter (identity: owner) without a
+ * choice: fixed by the role (also when hidden, see evaluateSchema), or
+ * at most one allowed owner and no anyOwner (claim-machinery-api lists
+ * the caller's own user ref for everyone, so one entry is only the
+ * orderer; the value stays empty and the service sets it). Undefined when
+ * the user picks the owner among several.
+ */
+export function ownerLine(
+  f: Pick<FieldState, 'parameter' | 'display'>,
+): { text: string; note?: string } | undefined {
+  const p = f.parameter;
+  if (p.identity !== 'owner' || f.display === 'none') return undefined;
+  let value: unknown;
+  if (f.display === 'readonly') value = p.default;
+  else if (p.anyOwner || (p.allowedOwners?.length ?? 0) > 1) return undefined;
+  const v = asText(value).trim();
+  return {
+    text: PARAMETER_MESSAGES.visibleTo(ownerText(v)),
+    note: /^group:/i.test(v)
+      ? PARAMETER_MESSAGES.teamCanCancel(shortRef(v))
+      : undefined,
+  };
+}
+
+/**
+ * Whether the form shows f in the summary line instead of an input: fixed
+ * by the role, or an enum that allows only the value it has (#337).
+ */
+export function isCollapsed(f: FieldState, value: unknown): boolean {
+  if (f.display === 'readonly') return true;
+  const p = f.parameter;
+  if (f.display !== 'input' || !isEditable(p) || p.identity) return false;
+  if (p.multiselect || p.type === 'array') return false;
+  return f.allowed?.length === 1 && asText(value) === f.allowed[0];
 }
 
 /** A comma-separated list as typed into the input of an array parameter. */
@@ -600,7 +720,7 @@ export const MachineryOrderParameters = ({
     const base: Values = { ...rawRef.current };
     for (const name of filled.current) delete base[name];
     filled.current = new Set();
-    const next = narrow(all, base);
+    const next = withRequiredPrefixes(all, narrow(all, base), ctx);
     setRaw(next);
     emit(evaluateOrder(all, next, ctx).values, templateName);
     if (first) freshToken();
@@ -656,6 +776,20 @@ export const MachineryOrderParameters = ({
     return frame(<Typography>{PARAMETER_MESSAGES.none}</Typography>);
   }
 
+  const valueOf = (f: FieldState) =>
+    Object.prototype.hasOwnProperty.call(raw, f.parameter.name)
+      ? raw[f.parameter.name]
+      : f.value;
+  // Owners without a choice as one line, fixed values and enums with one
+  // allowed value as one summary line, the rest as inputs (#337).
+  const owners = shown.filter(f => ownerLine(f));
+  const collapsed = shown.filter(
+    f => !owners.includes(f) && isCollapsed(f, valueOf(f)),
+  );
+  const inputs = shown.filter(
+    f => !owners.includes(f) && !collapsed.includes(f),
+  );
+
   const renderField = (f: FieldState) => {
     const p = f.parameter;
     const name = p.name;
@@ -667,22 +801,6 @@ export const MachineryOrderParameters = ({
     const required = !!p.required && !hasDefault(p) && !p.valueFrom;
     const help = error ?? notes[name] ?? p.description;
 
-    if (f.display === 'readonly') {
-      return (
-        <TextField
-          key={name}
-          id={fid}
-          label={label(p)}
-          value={asText(p.default)}
-          disabled
-          fullWidth
-          margin="normal"
-          InputProps={{ readOnly: true }}
-          error={!!error}
-          helperText={error ?? PARAMETER_MESSAGES.fixed}
-        />
-      );
-    }
     if (!isEditable(p)) {
       // Not sent: the login or the service sets it. Only the picked cluster
       // is known here; the others are shown without their value.
@@ -852,7 +970,41 @@ export const MachineryOrderParameters = ({
           )}
         </Typography>
       )}
-      {shown.map(renderField)}
+      {inputs.map(renderField)}
+      {collapsed.length > 0 && (
+        <Box mt={2} id={`${id}-fixed`}>
+          <Typography variant="body2">
+            {PARAMETER_MESSAGES.summary}{' '}
+            {collapsed
+              .map(f => {
+                const v =
+                  f.display === 'readonly' ? f.parameter.default : valueOf(f);
+                return `${label(f.parameter)}: ${asText(v)}`;
+              })
+              .join(' · ')}
+          </Typography>
+          {collapsed
+            .filter(f => notes[f.parameter.name])
+            .map(f => (
+              <FormHelperText key={f.parameter.name}>
+                {notes[f.parameter.name]}
+              </FormHelperText>
+            ))}
+        </Box>
+      )}
+      {owners.map(f => {
+        const line = ownerLine(f)!;
+        return (
+          <Box mt={2} key={f.parameter.name} id={`${id}_${f.parameter.name}`}>
+            <Typography variant="body2">{line.text}</Typography>
+            {line.note && (
+              <Typography variant="caption" color="textSecondary">
+                {line.note}
+              </Typography>
+            )}
+          </Box>
+        );
+      })}
     </Box>
   );
 };

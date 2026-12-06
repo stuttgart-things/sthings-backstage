@@ -25,6 +25,7 @@ import {
   MANAGEMENT_CLUSTER_PARAMETER,
   OrderContext,
   orderContext,
+  ownerText,
   ParametersOptions,
   SERVICE_PARAMETERS,
 } from './MachineryOrderParameters';
@@ -46,7 +47,6 @@ export const REVIEW_MESSAGES = {
   fixed: (v: string) => `${v} (set by your role)`,
   fromLogin: 'Set from your sign-in',
   fromService: 'Set when the order is placed',
-  yourself: 'Yourself',
   notSet: 'Not set',
 } as const;
 
@@ -72,7 +72,8 @@ function reviewValue(
   ctx: OrderContext,
 ): Pick<ReviewRow, 'text' | 'source'> {
   if (p.fixed && hasDefault(p)) {
-    return { text: REVIEW_MESSAGES.fixed(asText(p.default)), source: 'fixed' };
+    const v = p.identity === 'owner' ? ownerText(p.default) : asText(p.default);
+    return { text: REVIEW_MESSAGES.fixed(v), source: 'fixed' };
   }
   if (p.identity === 'user') {
     return { text: REVIEW_MESSAGES.fromLogin, source: 'login' };
@@ -90,10 +91,11 @@ function reviewValue(
     return { text: REVIEW_MESSAGES.fromService, source: 'service' };
   }
   const v = sent[p.name];
-  if (!isEmpty(v)) return { text: asText(v), source: 'given' };
   if (p.identity === 'owner') {
-    return { text: REVIEW_MESSAGES.yourself, source: 'default' };
+    // Who sees the order: you, plus the group it is ordered for (#337).
+    return { text: ownerText(v), source: isEmpty(v) ? 'default' : 'given' };
   }
+  if (!isEmpty(v)) return { text: asText(v), source: 'given' };
   if (hasDefault(p)) {
     return {
       text: REVIEW_MESSAGES.default(asText(p.default)),
