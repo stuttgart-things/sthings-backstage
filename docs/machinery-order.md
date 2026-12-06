@@ -17,8 +17,9 @@ Code: `packages/backend/src/plugins/machinery-order/`.
 Status: the backend side, and in the app the client for `/api/orders/*`, the
 token hook and the error messages ([Frontend](#frontend-token-client-errors)),
 the template and cluster pickers ([Fields](#fields-template-and-cluster)) and
-the parameter field ([Parameters](#field-parameters)), and the generic
-template "Order from catalog" ([Template](#template-order-from-catalog)).
+the parameter field ([Parameters](#field-parameters)), the review step
+([Review](#review-step-effective-values)), and the generic template "Order
+from catalog" ([Template](#template-order-from-catalog)).
 
 ## Configuration
 
@@ -412,6 +413,37 @@ steps:
       parameters: ${{ parameters.params }}
       managementCluster: ${{ parameters.managementCluster }}
 ```
+
+## Review step: effective values
+
+The field sends only what was filled in, so the scaffolder's review page,
+which renders the form data, would show nothing for a parameter left at its
+default (#316). The app's review step (`OrderReviewStep`, registered as the
+ScaffolderPage's `ReviewStepComponent`) shows the scaffolder's own review
+table, but lists a `MachineryOrderParameters` field as one row per parameter
+that takes effect:
+
+| Parameter | Review shows |
+|---|---|
+| Value given | The value |
+| Left empty, with a default | `<default> (default)` |
+| Left empty, without a default | `Not set` (or `Set when the order is placed` with `valueFrom`) |
+| `fixed` | `<value> (set by your role)` |
+| `identity: user` | `Set from your sign-in` |
+| `identity: owner`, left empty | `Yourself` |
+| `management_cluster` | The picked (or placement) cluster, else its default |
+| `order_id`, `source_path`, `environment_config` | `Set when the order is placed` |
+| `hidden`, or `showWhen` not matching | Left out |
+
+Rows are titled with the parameter's title; one whose title another row
+already has is prefixed with the field's title (`Parameters: Name`).
+
+Only what is shown changes: "Create" hands the scaffolder its own form state,
+so the order sent is the same as before (no default is written into it, and
+a later change of a template default still applies). The schema comes from
+the parameter field, which records it when it loads the template; a field
+whose template was not loaded is shown as form data, as before. Templates
+without the field look as before.
 
 ## Template: Order from catalog
 

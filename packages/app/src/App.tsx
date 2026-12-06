@@ -35,6 +35,7 @@ import {
   MachineryOrderParametersFieldExtension,
   MachineryOrderTemplatePickerFieldExtension,
   OrderOwnerPickerFieldExtension,
+  OrderReviewStep,
   TemplateCard,
   templateGroups,
 } from './scaffolder';
@@ -164,7 +165,10 @@ const routes = (
       path="/create"
       element={
         <ScaffolderPage
-          components={{ TemplateCardComponent: TemplateCard }}
+          components={{
+            TemplateCardComponent: TemplateCard,
+            ReviewStepComponent: OrderReviewStep,
+          }}
           groups={templateGroups}
         />
       }
