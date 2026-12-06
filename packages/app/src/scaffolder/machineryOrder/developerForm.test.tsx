@@ -465,4 +465,35 @@ describe('the owner as claim-machinery-api v0.45.0 lists it', () => {
     const options = await screen.findAllByRole('option');
     expect(options.map(o => o.textContent)).toEqual(['Yourself', 'team-a']);
   });
+
+  it('shows "Yourself" in the picker when it is chosen (empty value)', async () => {
+    const { onCreate } = await renderForm(
+      withOwner(['user:default/dev1', 'group:default/team-a']),
+    );
+    await screen.findByRole('textbox', { name: /Name/ });
+    const picker = () => screen.getByRole('button', { name: /Ordered for/ });
+    // Empty means the orderer, so the picker says so from the start.
+    expect(picker()).toHaveTextContent('Yourself');
+
+    fireEvent.mouseDown(picker());
+    fireEvent.click(await screen.findByRole('option', { name: 'team-a' }));
+    expect(picker()).toHaveTextContent('team-a');
+
+    fireEvent.mouseDown(picker());
+    fireEvent.click(await screen.findByRole('option', { name: 'Yourself' }));
+    expect(picker()).toHaveTextContent('Yourself');
+
+    fireEvent.change(screen.getByRole('textbox', { name: /Name/ }), {
+      target: { value: 'dev-logs' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText('dev-logs')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    // "Yourself" sends no owner: the service sets the orderer.
+    expect(onCreate).toHaveBeenCalledWith({
+      template: 'bucket',
+      params: { name: 'dev-logs' },
+    });
+  });
 });
