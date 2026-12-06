@@ -79,6 +79,7 @@ import {
   toMachineryOrderError,
 } from './errors';
 import { OrderFieldStatus } from './OrderFieldStatus';
+import { rememberForReview } from './review';
 import { useOrderData } from './useOrderData';
 import {
   getOrderToken,
@@ -335,7 +336,7 @@ function isEditable(p: TemplateParameter): boolean {
 }
 
 /** The value as an input shows it. */
-function asText(v: unknown): string {
+export function asText(v: unknown): string {
   if (v === undefined || v === null) return '';
   if (Array.isArray(v)) return v.map(String).join(', ');
   return String(v);
@@ -449,6 +450,13 @@ export const MachineryOrderParameters = ({
   );
   const params: TemplateParameter[] =
     result.state === 'ready' ? (result.data.spec?.parameters ?? []) : [];
+
+  // The schema the review step needs to show the effective values (#316).
+  useEffect(() => {
+    if (result.state === 'ready' && templateName) {
+      rememberForReview(templateName, result.data);
+    }
+  }, [result, templateName]);
 
   // The values as entered, also those of parameters that do not apply at
   // the moment (formData has only what is sent); kept in a ref as well,
