@@ -1,3 +1,10 @@
+# [1.55.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.54.0...v1.55.0) (2026-12-06)
+
+
+### Features
+
+* **app:** leaner order form for developers ([#337](https://github.com/stuttgart-things/sthings-backstage/issues/337)) ([#341](https://github.com/stuttgart-things/sthings-backstage/issues/341)) ([7fef2a9](https://github.com/stuttgart-things/sthings-backstage/commit/7fef2a9df95a736ff2a757509985f6c8f8419197)), closes [claim-machinery-api#179](https://github.com/claim-machinery-api/issues/179)
+
 # [1.54.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.53.0...v1.54.0) (2026-12-06)
 
 
