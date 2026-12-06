@@ -906,6 +906,9 @@ export const MachineryOrderParameters = ({
       const current = multiple
         ? (Array.isArray(value) ? value : [value]).map(asText).filter(known)
         : ([asText(value)].filter(known)[0] ?? '');
+      // A choice with the empty value ("Yourself", "Not set") is a real
+      // choice: MUI renders an empty value as blank unless told otherwise.
+      const showsEmpty = !multiple && choices.some(c => c.value === '');
       return (
         <FormControl
           key={name}
@@ -914,11 +917,14 @@ export const MachineryOrderParameters = ({
           required={required}
           error={!!error}
         >
-          <InputLabel id={`${fid}-label`}>{label(p)}</InputLabel>
+          <InputLabel id={`${fid}-label`} shrink={showsEmpty || undefined}>
+            {label(p)}
+          </InputLabel>
           <Select
             labelId={`${fid}-label`}
             id={fid}
             multiple={multiple}
+            displayEmpty={showsEmpty}
             value={current}
             renderValue={
               multiple
