@@ -23,9 +23,11 @@ import {
   narrowValues,
   machineryOrderParametersValidation,
   narrowToAllowed,
+  orderContext,
   orderInput,
   ORDER_TOKEN_SECRET,
 } from './MachineryOrderParameters';
+import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 
 function template(
   name: string,
@@ -909,6 +911,80 @@ describe('MachineryOrderParameters: the picked management cluster', () => {
     await waitFor(() =>
       expect(lastValue()).toEqual({ provider_config: 'store-b' }),
     );
+  });
+
+  it('uses the placement cluster when the service places the order', async () => {
+    const placed = {
+      ...BUCKET,
+      placement: { managementCluster: 'mc-b', reason: 'highest priority' },
+    };
+    const { lastValue } = renderField({
+      orderApi: api({ getTemplate: jest.fn(async () => placed) }),
+      props: onCluster(MANAGEMENT_CLUSTER_PLACED_BY_SERVICE),
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    expect(
+      screen.getByRole('checkbox', { name: 'Versioning' }),
+    ).toBeInTheDocument();
+  });
+
+  it('follows the placement of a newly chosen template', async () => {
+    const placedOn = (managementCluster: string) => ({
+      ...BUCKET,
+      placement: { managementCluster, reason: 'r' },
+    });
+    const getTemplate = jest.fn(async (name: string) =>
+      name === 'bucket' ? placedOn('mc-a') : placedOn('mc-b'),
+    );
+    const formData = (name: string) => ({
+      formContext: {
+        formData: {
+          template: name,
+          managementCluster: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+        },
+      },
+    });
+    const { lastValue, update } = renderField({
+      orderApi: api({ getTemplate }),
+      props: formData('bucket'),
+    });
+    await screen.findByRole('button', { name: /Provider config/ });
+    expect(optionsOf(/Provider config/)).toEqual([
+      'Not set',
+      'store-a',
+      'store-b',
+    ]);
+    update(formData('bucket2'));
+    await waitFor(() =>
+      expect(getTemplate).toHaveBeenCalledWith('bucket2', 'token-1'),
+    );
+    await waitFor(() =>
+      expect(lastValue()).toEqual({ provider_config: 'store-b' }),
+    );
+    expect(optionsOf(/Provider config/)).toEqual(['Not set', 'store-b']);
+  });
+
+  it('orderContext: the marker means the placement cluster, if any', () => {
+    const form = { managementCluster: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE };
+    expect(
+      orderContext(form, {}, { placement: { managementCluster: 'mc-b' } }),
+    ).toEqual({ managementCluster: 'mc-b' });
+    expect(
+      orderContext(form, {}, { placement: { reason: 'none open' } }),
+    ).toEqual({ managementCluster: undefined });
+    expect(orderContext(form, {})).toEqual({ managementCluster: undefined });
+    // A picked cluster wins over the placement.
+    expect(
+      orderContext(
+        { managementCluster: 'mc-a' },
+        {},
+        { placement: { managementCluster: 'mc-b' } },
+      ),
+    ).toEqual({ managementCluster: 'mc-a' });
   });
 
   it('never sends a parameter the service sets', () => {

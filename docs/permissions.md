@@ -144,6 +144,12 @@ permission:
       - group:default/guests
 ```
 
+`platformGroups` is visible to the frontend: the order fields offer the
+management cluster picker to platform users only
+([machinery-order.md](machinery-order.md#placement-who-picks-the-cluster)).
+The default lives in `plugins/sthings-common`, shared by the policy and the
+app.
+
 ## Service principals
 
 `backend.auth.externalAccess` tokens (such as `dapr-workflow-service`) are

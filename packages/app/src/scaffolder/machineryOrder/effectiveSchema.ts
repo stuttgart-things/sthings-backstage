@@ -120,6 +120,19 @@ export interface CatalogTemplate {
   };
   /** Management clusters that take orders of it; never empty. */
   managementClusters: CatalogCluster[];
+  /**
+   * Where the order service would place an order of it for the caller now
+   * (an order that names no cluster). Without a candidate
+   * `managementCluster` is absent and `reason` says why. Absent altogether
+   * with an order service that does not place orders yet.
+   */
+  placement?: Placement;
+}
+
+/** The order service's placement answer for a template and the caller. */
+export interface Placement {
+  managementCluster?: string;
+  reason?: string;
 }
 
 /** `GET /api/v1/templates`. */

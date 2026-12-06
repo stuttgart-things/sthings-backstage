@@ -23,6 +23,7 @@ import {
   createScaffolderTaskConditionalDecision,
   scaffolderTaskConditions,
 } from '@backstage/plugin-scaffolder-backend/alpha';
+import { DEFAULT_PLATFORM_GROUPS } from '@stuttgart-things/backstage-plugin-sthings-common';
 
 /**
  * A Template carrying this annotation with value {@link AUDIENCE_DEVELOPERS} is
@@ -36,7 +37,9 @@ import {
 export const AUDIENCE_ANNOTATION = 'backstage.stuttgart-things.com/audience';
 export const AUDIENCE_DEVELOPERS = 'developers';
 
-export const DEFAULT_PLATFORM_GROUPS = ['group:default/platform-team'];
+// One definition for the backend and the app (which reads the platform
+// groups to offer the management cluster picker to platform users only).
+export { DEFAULT_PLATFORM_GROUPS };
 
 /**
  * Unlock roles: a Template annotated `order-role: order-<what>` is also

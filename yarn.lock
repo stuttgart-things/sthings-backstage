@@ -14845,6 +14845,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@stuttgart-things/backstage-plugin-sthings-common@workspace:^, @stuttgart-things/backstage-plugin-sthings-common@workspace:plugins/sthings-common":
+  version: 0.0.0-use.local
+  resolution: "@stuttgart-things/backstage-plugin-sthings-common@workspace:plugins/sthings-common"
+  dependencies:
+    "@backstage/cli": "npm:^0.36.8"
+  languageName: unknown
+  linkType: soft
+
 "@swagger-api/apidom-ast@npm:^1.2.2":
   version: 1.2.2
   resolution: "@swagger-api/apidom-ast@npm:1.2.2"
@@ -17648,6 +17656,7 @@ __metadata:
     "@playwright/test": "npm:^1.32.3"
     "@roadiehq/backstage-plugin-github-pull-requests": "npm:^3.9.1"
     "@roadiehq/rag-ai": "npm:^1.4.0"
+    "@stuttgart-things/backstage-plugin-sthings-common": "workspace:^"
     "@testing-library/dom": "npm:^10.0.0"
     "@testing-library/jest-dom": "npm:^8.0.0"
     "@testing-library/react": "npm:^16.0.0"
@@ -18290,6 +18299,7 @@ __metadata:
     "@roadiehq/rag-ai-storage-pgvector": "npm:^3.1.0"
     "@roadiehq/scaffolder-backend-module-utils": "npm:^4.0.0"
     "@stuttgart-things/backstage-plugin-catalog-backend-module-sthings-vms": "workspace:^"
+    "@stuttgart-things/backstage-plugin-sthings-common": "workspace:^"
     "@types/express": "npm:^4.17.6"
     "@types/fs-extra": "npm:^11.0.0"
     app: "link:../app"

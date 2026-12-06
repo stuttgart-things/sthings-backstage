@@ -1,5 +1,6 @@
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 import { InputError } from '@backstage/errors';
+import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { errorMessage, ORDER_TOKEN_SECRET, OrderServiceClient } from './client';
 
 export interface MachineryOrderActionOptions {
@@ -32,13 +33,16 @@ export function createMachineryOrderAction(
         template: z => z.string().min(1).describe('Claim template to order'),
         parameters: z =>
           z.record(z.any()).optional().describe('Template parameters'),
+        // No minLength: an empty value (a template passing an unset form
+        // field) means "the service places the order", like an unset one.
+        // The scaffolder checks the JSON schema made from this, so a zod
+        // preprocess would not run; the handler normalizes instead.
         managementCluster: z =>
           z
             .string()
-            .min(1)
             .optional()
             .describe(
-              'Management cluster the order goes to (unset: the service picks its default)',
+              `Management cluster the order goes to; unset or "${MANAGEMENT_CLUSTER_PLACED_BY_SERVICE}": the order service places the order`,
             ),
         reason: z =>
           z.string().max(500).optional().describe('Why the order is placed'),
@@ -91,13 +95,21 @@ export function createMachineryOrderAction(
           `No order token: the template must put the user's ZITADEL access token into the secret "${ORDER_TOKEN_SECRET}"`,
         );
       }
-      const { template, parameters, managementCluster, reason, autoMerge } =
-        ctx.input;
+      const { template, parameters, reason, autoMerge } = ctx.input;
+      // Empty, or the placement marker (the cluster field of a user who
+      // does not pick the cluster): send no cluster, the service places it.
+      const named = ctx.input.managementCluster?.trim() || undefined;
+      const managementCluster =
+        named === MANAGEMENT_CLUSTER_PLACED_BY_SERVICE ? undefined : named;
 
       // No service URL here: baseUrl is internal and the task log is shown
       // to the user; the order's UI link is logged once the order exists.
       ctx.logger.info(
-        `Ordering ${template}${managementCluster ? ` on ${managementCluster}` : ''}`,
+        `Ordering ${template}${
+          managementCluster
+            ? ` on ${managementCluster}`
+            : '; the order service places it'
+        }`,
       );
       let created;
       try {

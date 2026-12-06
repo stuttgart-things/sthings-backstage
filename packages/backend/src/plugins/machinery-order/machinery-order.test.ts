@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer, IncomingMessage, request, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
+import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { createMachineryOrderAction } from './action';
 import { errorMessage, OrderServiceClient } from './client';
 import { createOrdersRouter } from './router';
@@ -404,6 +405,60 @@ describe('machinery-order:create', () => {
       expect(svc.seen[0].body).toEqual(withoutCluster);
       expect(svc.seen[0].body).not.toHaveProperty('managementCluster');
       expect(outputs.orderId).toBe('ord-1');
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('leaves out managementCluster when the service places the order', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    const { managementCluster: _, ...withoutCluster } = input;
+    const { ctx, lines } = context(
+      {
+        ...input,
+        managementCluster: MANAGEMENT_CLUSTER_PLACED_BY_SERVICE,
+        waitSeconds: 0,
+      },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(svc.seen[0].body).toEqual(withoutCluster);
+      expect(svc.seen[0].body).not.toHaveProperty('managementCluster');
+      expect(lines).toContainEqual(
+        expect.stringContaining('the order service places it'),
+      );
+    } finally {
+      svc.close();
+    }
+  });
+
+  it('accepts an empty managementCluster and leaves it out', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    // The scaffolder validates the input against this JSON schema: an
+    // empty string must pass it.
+    const cluster = (action.schema?.input as any)?.properties
+      ?.managementCluster;
+    expect(cluster?.type).toBe('string');
+    expect(cluster).not.toHaveProperty('minLength');
+    const { managementCluster: _, ...withoutCluster } = input;
+    const { ctx } = context(
+      { ...input, managementCluster: '', waitSeconds: 0 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(svc.seen[0].body).toEqual(withoutCluster);
     } finally {
       svc.close();
     }

@@ -48,7 +48,7 @@ steps:
     input:
       template: ${{ parameters.template }}
       parameters: ${{ parameters.params }}
-      managementCluster: ${{ parameters.managementCluster }}  # optional; unset = the service's default
+      managementCluster: ${{ parameters.managementCluster }}  # optional; unset = the service places the order
       reason: ${{ parameters.reason }}
       # autoMerge: true          # only if a rule of the cluster allows it (403 otherwise)
       # waitSeconds: 60          # wait for the pull request; 0 = do not wait
@@ -67,6 +67,12 @@ output:
 | `orderUrl` | `<uiUrl>/ui/orders/<id>`; only with `uiUrl` (`baseUrl` is internal and never shown) |
 | `phase` | Phase when the action ended (`PROpen` once the PR is open) |
 | `pullRequestUrl` | The PR, once open within `waitSeconds` |
+
+`managementCluster` unset, empty or `placed by the order service` (the
+value the cluster field sets for users who do not pick the cluster, see
+[Placement](#placement-who-picks-the-cluster)): the request names no cluster
+and the order service places the order. With no cluster that takes it for the
+user the service answers 409 with its reason, and the task fails with it.
 
 The token comes from the scaffolder secret **`orderToken`**. Secrets are not
 stored with the task and never logged. The field `MachineryOrderParameters`
@@ -113,7 +119,7 @@ Backstage's own token never reaches the service.
 | Route | Order service |
 |---|---|
 | `GET /api/orders/templates` | `GET /api/v1/templates` (the catalog the user may order from) |
-| `GET /api/orders/templates/:name` | `GET /api/v1/templates/{name}` (effective schema, management clusters) |
+| `GET /api/orders/templates/:name` | `GET /api/v1/templates/{name}` (effective schema, management clusters, placement) |
 | `GET /api/orders/management-clusters` | `GET /api/v1/management-clusters` |
 | `GET /api/orders/orders/:id` | `GET /api/v1/orders/{id}` |
 
@@ -218,10 +224,13 @@ the list does not offer is dropped.
 |---|---|---|
 | `tags` | all | Offer only templates with one of these tags (list or comma-separated) |
 
-**`MachineryOrderClusterPicker`** lists the management clusters of the chosen
-template: `managementClusters` of `GET /api/orders/templates/:name`. The
-service filtered them for the template and the user (cordoned, allowed kinds,
-the user's `management_cluster` values); `/management-clusters` would list
+**`MachineryOrderClusterPicker`** lets platform users pick the management
+cluster; everyone else sees where the order service places the order
+([Placement](#placement-who-picks-the-cluster)). The picker lists the
+management clusters of the chosen template: `managementClusters` of
+`GET /api/orders/templates/:name`. The service filtered them for the template
+and the user (cordoned, allowed kinds, the user's `management_cluster`
+values, clusters open to the user); `/management-clusters` would list
 clusters the order is refused on. A cluster with `ready: false` is shown
 disabled with its `readyMessage`. Value: the cluster name. It belongs to the
 template it was picked for: when the template changes or is emptied it is
@@ -235,6 +244,44 @@ or its read fails, it stays.
 
 Both fields refuse an empty value in their validation; mark them `required`
 as well, so an untouched field is refused, too.
+
+### Placement: who picks the cluster
+
+The order service places an order that names no management cluster (the
+highest placement priority among the ready clusters open to the user that
+take the template). For the calling user the template detail carries
+`placement: {managementCluster, reason}`: where the order would go now, or,
+without `managementCluster`, the reason why no cluster takes it.
+
+| User | Cluster field | Value |
+|---|---|---|
+| Platform user | The picker, as above | The picked cluster |
+| Everyone else, `placement` with a cluster | Read-only: the cluster and "Chosen by the order service: <reason>" | `placed by the order service` |
+| Everyone else, `placement` without a cluster | The reason as an error; the step is refused with "No management cluster takes this order: <reason>" | `''` (not unset, so a template's `required` passes and this message shows; the field never accepts an empty value) |
+| Anyone, order service without `placement` (older version) | The picker, as before | The picked cluster |
+
+The placement shown is the service's answer when the form loaded the
+template. On submit the service places the order again and checks it again,
+so the order can go elsewhere or be refused (409 with the reason) if the
+clusters changed in between, e.g. one was cordoned.
+
+The picker refuses an empty value with "No management cluster selected.".
+
+A **platform user** is a member of one of the permission policy's platform
+groups (`permission.templateAudience.platformGroups`, default
+`group:default/platform-team`; [permissions.md](permissions.md#configuration)):
+one of the signed-in user's ownership refs is such a group. The key is visible
+to the frontend for this; the default and the check live in
+`plugins/sthings-common`, shared by the policy and the app. This is
+convenience only: the order service decides who may order on which cluster
+(a named cluster that is not open to a user who is no admin there: 403).
+
+The value `placed by the order service` (`MANAGEMENT_CLUSTER_PLACED_BY_SERVICE`
+in `plugins/sthings-common`) is no valid cluster name. It keeps a template
+with `required: [template, managementCluster]` working unchanged and reads
+as such on the review page; the action `machinery-order:create` sends no
+`managementCluster` for it. A cluster picked before (e.g. a value given in the
+URL) is replaced by it for users who do not pick.
 
 ```yaml
 parameters:
@@ -306,6 +353,12 @@ the form data.
 | `templateField` | `template` | The form field with the template name, as for the cluster picker |
 | `clusterField` | `managementCluster` | The form field with the picked management cluster (`MachineryOrderClusterPicker`): on the same or an earlier step, a top-level key |
 
+When the order service places the order (the cluster field holds `placed by
+the order service`), the field uses the template's placement cluster
+instead of a picked one, as the service will place the order there; the
+validator does the same. Without a placement cluster `management_cluster`
+keeps its default (the cluster field refuses the step anyway).
+
 With a cluster picked, the parameters are judged as the service will judge
 them on that cluster: an enum narrowed by `enumWhen` on `management_cluster`
 offers only what the cluster allows, and a value or default it does not
@@ -373,7 +426,7 @@ share.
 
 | Step | Field | Value |
 |---|---|---|
-| Template | `MachineryOrderTemplatePicker`, `MachineryOrderClusterPicker` (`templateField: template`) | `template`: the template name; `managementCluster`: the cluster name |
+| Template | `MachineryOrderTemplatePicker`, `MachineryOrderClusterPicker` (`templateField: template`) | `template`: the template name; `managementCluster`: the cluster name, or `placed by the order service` for users who do not pick it |
 | Parameters | `MachineryOrderParameters` (`templateField: template`) | `params`: the parameter object; sets the secret `orderToken` |
 | Reason | text | `reason` (optional, at most 500 characters) |
 
@@ -381,8 +434,11 @@ The cluster picker sits next to the template picker, so it stays mounted
 while the template changes and drops a cluster picked for another template.
 
 **The management cluster is required** in this template, although the
-action treats it as optional (unset: the service's default cluster): the
-picker refuses an empty value, and the user should see where the order goes.
+action treats it as optional (unset: the service places the order): the
+field refuses an empty value, and the user should see where the order goes.
+Platform users pick it; everyone else sees the placement read-only and the
+field holds `placed by the order service`, so the template needs no change
+for [placement](#placement-who-picks-the-cluster).
 
 The action gets no token input: it reads the secret `orderToken`, which the
 parameter field sets, so the template never names the token. The output

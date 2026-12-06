@@ -26,7 +26,10 @@
  *                  Default: "template".
  *   clusterField:  the form field that holds the picked management
  *                  cluster; its value is what the parameter
- *                  `management_cluster` has for showWhen/enumWhen.
+ *                  `management_cluster` has for showWhen/enumWhen. When
+ *                  the order service places the order (the field holds
+ *                  the placement marker), the template's placement
+ *                  cluster is used instead.
  *                  Default: "managementCluster".
  *
  * @packageDocumentation
@@ -60,7 +63,9 @@ import {
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
 import { oidcAuthApiRef } from '../../apis';
 import { machineryOrderApiRef } from './api';
+import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import {
+  CatalogTemplate,
   evaluateSchema,
   FieldState,
   isEmpty,
@@ -77,6 +82,7 @@ import { OrderFieldStatus } from './OrderFieldStatus';
 import { useOrderData } from './useOrderData';
 import {
   getOrderToken,
+  projectIdOf,
   useOrderToken,
   ZITADEL_PROJECT_ID_CONFIG,
 } from './useOrderToken';
@@ -114,16 +120,26 @@ function nameIn(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v : undefined;
 }
 
-/** The order context from the form data of all steps. */
+/**
+ * The order context from the form data of all steps. When the order service
+ * places the order (the cluster field holds
+ * {@link MANAGEMENT_CLUSTER_PLACED_BY_SERVICE}), the cluster is the
+ * template's placement for the caller, as far as it is known.
+ */
 export function orderContext(
   formData: Record<string, unknown> | undefined,
   options: ParametersOptions,
+  template?: Pick<CatalogTemplate, 'placement'>,
 ): OrderContext {
-  return {
-    managementCluster: nameIn(
-      formData?.[options.clusterField || DEFAULT_CLUSTER_FIELD],
-    ),
-  };
+  const picked = nameIn(
+    formData?.[options.clusterField || DEFAULT_CLUSTER_FIELD],
+  );
+  if (picked === MANAGEMENT_CLUSTER_PLACED_BY_SERVICE) {
+    return {
+      managementCluster: nameIn(template?.placement?.managementCluster),
+    };
+  }
+  return { managementCluster: picked };
 }
 
 /** The scaffolder secret the action reads the token from (action.ts). */
@@ -348,10 +364,6 @@ function parseNumber(text: string): unknown {
  */
 const valueOwners = new Map<string, { template: string; filled: string[] }>();
 
-function projectIdOf(configured: unknown): string {
-  return typeof configured === 'string' ? configured.trim() : '';
-}
-
 /**
  * Refuses the step while a parameter is invalid. Reads the template's
  * effective schema again (the validator cannot see the field's state) and
@@ -394,7 +406,7 @@ export const machineryOrderParametersValidation: CustomFieldValidator<
     const { errors } = evaluateOrder(
       params,
       value,
-      orderContext(context.formData, options),
+      orderContext(context.formData, options, template),
     );
     for (const p of params) {
       if (errors[p.name]) validation.addError(`${label(p)}: ${errors[p.name]}`);
@@ -423,17 +435,17 @@ export const MachineryOrderParameters = ({
   const picked = formContext?.formData?.[templateField];
   const templateName =
     typeof picked === 'string' && picked.trim() ? picked : undefined;
+  const { result, retry } = useOrderData(order, templateName, token =>
+    api.getTemplate(templateName as string, token),
+  );
   const clusterName = orderContext(
     formContext?.formData,
     options,
+    result.state === 'ready' ? result.data : undefined,
   ).managementCluster;
   const ctx: OrderContext = useMemo(
     () => ({ managementCluster: clusterName }),
     [clusterName],
-  );
-
-  const { result, retry } = useOrderData(order, templateName, token =>
-    api.getTemplate(templateName as string, token),
   );
   const params: TemplateParameter[] =
     result.state === 'ready' ? (result.data.spec?.parameters ?? []) : [];
