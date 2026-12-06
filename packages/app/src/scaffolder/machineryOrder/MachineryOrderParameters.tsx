@@ -60,7 +60,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import { configApiRef, useApi } from '@backstage/core-plugin-api';
+import {
+  configApiRef,
+  identityApiRef,
+  useApi,
+  useApiHolder,
+} from '@backstage/core-plugin-api';
 import { oidcAuthApiRef } from '../../apis';
 import { machineryOrderApiRef } from './api';
 import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
@@ -425,22 +430,54 @@ export function withRequiredPrefixes(
   return out;
 }
 
+/** Whether two entity refs name the same entity (refs ignore case). */
+const sameRef = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The owners the picker offers besides "Yourself" (#343): `allowedOwners`
+ * without the orderer's own user ref, which claim-machinery-api lists for
+ * everyone and "Yourself" already stands for. Unfiltered while the own
+ * ref is not known.
+ */
+export function otherOwners(p: TemplateParameter, ownRef?: string): string[] {
+  const all = p.allowedOwners ?? [];
+  return ownRef ? all.filter(o => !sameRef(o, ownRef)) : all;
+}
+
+/**
+ * Whether the picker offers "Yourself" (an empty value: the service sets
+ * the orderer): unless the own ref is known and `allowedOwners` leaves it
+ * out (a role profile that allows only groups).
+ */
+export function offersYourself(p: TemplateParameter, ownRef?: string): boolean {
+  const all = p.allowedOwners ?? [];
+  return !ownRef || all.length === 0 || all.some(o => sameRef(o, ownRef));
+}
+
 /**
  * How the form shows an owner parameter (identity: owner) without a
- * choice: fixed by the role (also when hidden, see evaluateSchema), or
- * at most one allowed owner and no anyOwner (claim-machinery-api lists
- * the caller's own user ref for everyone, so one entry is only the
- * orderer; the value stays empty and the service sets it). Undefined when
- * the user picks the owner among several.
+ * choice: fixed by the role (also when hidden, see evaluateSchema), or no
+ * owner besides the orderer and no anyOwner (claim-machinery-api lists the
+ * caller's own user ref for everyone; the value stays empty and the
+ * service sets it). While the own ref (ownRef) is not known, one entry is
+ * taken for the orderer. Undefined when the user picks the owner.
  */
 export function ownerLine(
   f: Pick<FieldState, 'parameter' | 'display'>,
+  ownRef?: string,
 ): { text: string; note?: string } | undefined {
   const p = f.parameter;
   if (p.identity !== 'owner' || f.display === 'none') return undefined;
   let value: unknown;
   if (f.display === 'readonly') value = p.default;
-  else if (p.anyOwner || (p.allowedOwners?.length ?? 0) > 1) return undefined;
+  else if (p.anyOwner) return undefined;
+  else if (
+    ownRef
+      ? otherOwners(p, ownRef).length > 0
+      : (p.allowedOwners?.length ?? 0) > 1
+  ) {
+    return undefined;
+  }
   const v = asText(value).trim();
   return {
     text: PARAMETER_MESSAGES.visibleTo(ownerText(v)),
@@ -549,7 +586,23 @@ export const MachineryOrderParameters = ({
   rawErrors,
 }: FieldExtensionComponentProps<Values, ParametersOptions>) => {
   const api = useApi(machineryOrderApiRef);
+  const identityApi = useApiHolder().get(identityApiRef);
   const order = useOrderToken();
+  // The orderer's own user ref, left out of the owner picker (#343).
+  const [ownRef, setOwnRef] = useState<string>();
+  useEffect(() => {
+    if (!identityApi) return undefined;
+    let live = true;
+    identityApi
+      .getBackstageIdentity()
+      .then(i => {
+        if (live) setOwnRef(i.userEntityRef);
+      })
+      .catch(() => {}); // unknown: the picker stays unfiltered
+    return () => {
+      live = false;
+    };
+  }, [identityApi]);
   const { setSecrets } = useTemplateSecrets();
   const options = (uiSchema?.['ui:options'] ?? {}) as ParametersOptions;
   const templateField = options.templateField || DEFAULT_TEMPLATE_FIELD;
@@ -782,7 +835,7 @@ export const MachineryOrderParameters = ({
       : f.value;
   // Owners without a choice as one line, fixed values and enums with one
   // allowed value as one summary line, the rest as inputs (#337).
-  const owners = shown.filter(f => ownerLine(f));
+  const owners = shown.filter(f => ownerLine(f, ownRef));
   const collapsed = shown.filter(
     f => !owners.includes(f) && isCollapsed(f, valueOf(f)),
   );
@@ -900,10 +953,17 @@ export const MachineryOrderParameters = ({
     };
 
     if (p.identity === 'owner' && !p.anyOwner && p.allowedOwners?.length) {
+      // Groups by their name, as in the owner line; the own ref is
+      // "Yourself" (#343).
       return selectOf(
         [
-          { value: '', text: PARAMETER_MESSAGES.yourself },
-          ...p.allowedOwners.map(o => ({ value: o, text: o })),
+          ...(offersYourself(p, ownRef)
+            ? [{ value: '', text: PARAMETER_MESSAGES.yourself }]
+            : []),
+          ...otherOwners(p, ownRef).map(o => ({
+            value: o,
+            text: /^group:/i.test(o) ? shortRef(o) : o,
+          })),
         ],
         false,
       );
@@ -993,7 +1053,7 @@ export const MachineryOrderParameters = ({
         </Box>
       )}
       {owners.map(f => {
-        const line = ownerLine(f)!;
+        const line = ownerLine(f, ownRef)!;
         return (
           <Box mt={2} key={f.parameter.name} id={`${id}_${f.parameter.name}`}>
             <Typography variant="body2">{line.text}</Typography>
