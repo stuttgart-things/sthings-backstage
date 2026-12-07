@@ -356,6 +356,11 @@ Closing it clears the question, source and answer. `ctrl+,` opens it from anywhe
 - The plugin's migration runs `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` and `"vector"`.
   `vector` must exist already (CNPG `postInitApplicationSQL`); `uuid-ossp` is a trusted
   extension the database owner `rag` creates itself. Tested with a non-superuser owner.
+- The `llm` module adds two tables of its own: `rag_ai_index_state` (content hashes, see
+  [Indexing](#indexing)) and `rag_ai_index_runs` (one row per indexing run, see
+  [Run history](#run-history)), created with the database owner's rights only if
+  missing: the run table at backend start (or on first use), the state table at the
+  start of each run.
 
 ### Indexing
 
@@ -510,6 +515,81 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/jso
 Re-running a POST replaces the embeddings of the matched entities. After changing
 `LLM_EMBEDDINGS_MODEL`, run `TRUNCATE embeddings;` in `backstage_rag`: vectors of
 different models cannot be compared. The next scheduled run indexes everything again.
+
+#### Run history
+
+The summary line of a run is only in the pod log, which is gone once the pod is
+replaced. Each scheduled run is therefore also recorded in the table
+`rag_ai_index_runs` (rag-ai database, next to `embeddings`), inserted as `running`
+when the run starts and updated when it ends:
+
+| Column                                                                                       | Meaning                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                                                                                         | increasing run number                                                                                                                                                                     |
+| `trigger`                                                                                    | `scheduler`: the cron schedule or a manual trigger through the scheduler API (`POST /api/rag-ai/.backstage/scheduler/v1/tasks/rag-ai-indexing/trigger`), which the task cannot tell apart |
+| `started_at`, `finished_at`                                                                  | `timestamptz`; `finished_at` is empty while running                                                                                                                                       |
+| `status`                                                                                     | `running`, `succeeded` (the run got to the end; it may still have `failed`/`rejected` entities or have `stopped` early) or `failed` (the run threw, see `error`)                          |
+| `stopped`                                                                                    | `rate-limit` or `rejections` when the run ended early, otherwise empty                                                                                                                    |
+| `catalog`, `tech_docs`, `inventory`, `unchanged`, `skipped`, `rejected`, `failed`, `removed` | the counters of the summary log line (embeddings created; entities or documents)                                                                                                          |
+| `error`                                                                                      | message of a failed run, at most 500 characters; HTTP errors only by name and status, credentials in URLs, bearer tokens and key-like values replaced by `***`                            |
+| `embeddings_model`                                                                           | `ai.embeddings.openai.modelName` at the time of the run                                                                                                                                   |
+
+A run whose pod died (image bump, eviction, node loss) **stays `running`**: a
+`running` row older than the task timeout (30 minutes) is a run that never finished.
+Rows older than 90 days, and all but the newest 1000, are deleted at the start of each
+run. Writing the record never breaks the indexing: if the table cannot be written,
+the run goes on and a warning (`could not insert/update the run record`) is logged.
+Manual `POST /api/rag-ai/embeddings/...` calls are not runs and are not recorded.
+
+The history is also readable through the backend, newest first:
+
+- `GET /api/rag-ai/index-runs?limit=N`: `{"items": [...]}`, `limit` default 10, at most
+  100 (larger values are capped, anything but a positive integer is a 400),
+- `GET /api/rag-ai/index-runs/latest`: the newest run, 404 before the first run.
+
+Fields are the columns in camelCase (`startedAt`, `finishedAt`, `techDocs`,
+`embeddingsModel`, ...), times in ISO 8601 UTC. Both routes are read-only and protected
+like Roadie's `rag-ai` routes (Backstage's default policy): a Backstage user token or a
+service token is required, anonymous requests get 401. A health probe can use a static
+token from `backend.auth.externalAccess` restricted to the plugin:
+
+```yaml
+backend:
+  auth:
+    externalAccess:
+      - type: static
+        options:
+          token: ${RAG_PROBE_TOKEN}
+          subject: rag-index-probe
+        accessRestrictions:
+          - plugin: rag-ai
+```
+
+Note that such a token can call **every** `rag-ai` route, also Roadie's
+`POST /embeddings/...` and `/query/...` (which cost embeddings and LLM requests);
+Roadie's routes have no permissions to restrict it further. Querying the table
+read-only (below) needs no Backstage token at all.
+
+Check last night's run:
+
+```bash
+# database (e.g. psql in the rag-postgres pod or with the rag-postgres credentials)
+psql "$RAG_DB_URL" -c "SELECT id, status, started_at, finished_at,
+    finished_at - started_at AS duration, stopped, catalog, tech_docs, inventory,
+    unchanged, skipped, rejected, failed, removed, error
+  FROM rag_ai_index_runs ORDER BY id DESC LIMIT 5;"
+
+# did a run succeed in the last 24 hours?
+psql "$RAG_DB_URL" -tAc "SELECT count(*) FROM rag_ai_index_runs
+  WHERE status = 'succeeded' AND started_at > now() - interval '24 hours';"
+
+# backend API
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "$BACKEND_URL/api/rag-ai/index-runs/latest" | jq
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "$BACKEND_URL/api/rag-ai/index-runs?limit=5" \
+  | jq -r '.items[] | [.id, .status, .startedAt, .finishedAt, .catalog, .techDocs, .inventory, .failed, .error] | @tsv'
+```
 
 ### Switching it off
 
