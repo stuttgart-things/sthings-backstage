@@ -456,7 +456,7 @@ export function offersYourself(p: TemplateParameter, ownRef?: string): boolean {
 
 /**
  * How the form shows an owner parameter (identity: owner) without a
- * choice: fixed by the role (also when hidden, see evaluateSchema), or no
+ * choice: fixed by the role (see evaluateSchema), or no
  * owner besides the orderer and no anyOwner (claim-machinery-api lists the
  * caller's own user ref for everyone; the value stays empty and the
  * service sets it). While the own ref (ownRef) is not known, one entry is
