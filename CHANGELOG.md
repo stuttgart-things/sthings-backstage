@@ -1,3 +1,10 @@
+# [1.57.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.56.1...v1.57.0) (2026-12-07)
+
+
+### Features
+
+* **rag-ai:** record indexing runs and expose them read-only ([#353](https://github.com/stuttgart-things/sthings-backstage/issues/353)) ([a559e7a](https://github.com/stuttgart-things/sthings-backstage/commit/a559e7a00d780aadfddd68e4c31a8d22e9ea29da))
+
 ## [1.56.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.56.0...v1.56.1) (2026-12-06)
 
 
