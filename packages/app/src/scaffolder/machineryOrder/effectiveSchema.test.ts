@@ -318,7 +318,6 @@ describe('checkValue', () => {
   const lab: TemplateParameter = {
     name: 'lab',
     type: 'string',
-    hidden: true,
     fixed: true,
     default: 'lab-a',
     enum: ['lab-a'],
@@ -326,7 +325,6 @@ describe('checkValue', () => {
   const ssh: TemplateParameter = {
     name: 'ssh',
     type: 'boolean',
-    hidden: true,
     fixed: true,
     default: true,
   };
@@ -382,7 +380,6 @@ describe('fixed', () => {
   const fixedUseCase: TemplateParameter[] = [
     {
       name: 'use_case',
-      hidden: true,
       fixed: true,
       default: 'dev',
       enum: ['dev'],
@@ -478,9 +475,9 @@ describe('evaluateSchema', () => {
     expect(ev.values).toEqual({ name: 'vm1', use_case: 'dev', size: 'small' });
   });
 
-  // Until claim-machinery-api#179, fixed wins over hidden: v0.45.0 marks
-  // every profile-fixed parameter hidden as well.
-  it('shows a fixed field read-only, also when hidden, and a hidden one not at all', () => {
+  // hidden wins over fixed (#337): since claim-machinery-api#179 a
+  // profile's fixed is fixed only, its hidden hidden + fixed.
+  it('shows a fixed field read-only and a hidden one not at all, also when fixed', () => {
     const ev = evaluateSchema(
       [
         { name: 'lab', fixed: true, default: 'lab-a' },
@@ -492,7 +489,7 @@ describe('evaluateSchema', () => {
     );
     expect(ev.fields.map(f => [f.parameter.name, f.display, f.value])).toEqual([
       ['lab', 'readonly', 'lab-a'],
-      ['region', 'readonly', 'eu'],
+      ['region', 'none', 'eu'],
       ['platform', 'none', 'p1'],
       ['comment', 'input', undefined],
     ]);

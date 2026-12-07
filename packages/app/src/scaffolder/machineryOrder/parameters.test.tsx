@@ -81,7 +81,6 @@ const VM_PARAMS: TemplateParameter[] = [
     title: 'Lab',
     type: 'string',
     default: 'lab-a',
-    hidden: true,
     fixed: true,
   },
 ];
@@ -240,7 +239,8 @@ describe('narrowToAllowed', () => {
 
   it('leaves fixed and hidden parameters alone', () => {
     const params: TemplateParameter[] = [
-      { name: 'a', enum: ['x'], default: 'y', fixed: true, hidden: true },
+      { name: 'a', enum: ['x'], default: 'y', fixed: true },
+      { name: 'c', enum: ['x'], default: 'y', fixed: true, hidden: true },
       { name: 'b', enum: ['x'], default: 'y', hidden: true },
     ];
     expect(narrowToAllowed(params, {})).toEqual({});

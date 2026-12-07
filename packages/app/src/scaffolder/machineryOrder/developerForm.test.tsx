@@ -166,10 +166,10 @@ describe('owner', () => {
 });
 
 /**
- * The bucket template as claim-machinery-api v0.45.0 returns it to a
+ * The bucket template as claim-machinery-api v0.47.0 returns it to a
  * developer (effective.go, withAllowedOwners): a profile's fixed comes as
- * hidden + fixed (a string also with enum [value]), a profile's hidden as
- * hidden + fixed with the template's default, and the owner always lists
+ * fixed (a string also with enum [value]), a profile's hidden as hidden +
+ * fixed with the template's default (#179), and the owner always lists
  * what the caller may order for (here narrowed to the group by the
  * profile's fixed value).
  */
@@ -191,7 +191,6 @@ const DEVELOPER: TemplateParameter[] = [
     default: 's3-a',
     enum: ['s3-a'],
     fixed: true,
-    hidden: true,
   },
   {
     // profile: hidden (keeps the template's default)
@@ -214,7 +213,6 @@ const DEVELOPER: TemplateParameter[] = [
     enum: ['group:default/team-a'],
     allowedOwners: ['group:default/team-a'],
     fixed: true,
-    hidden: true,
   },
 ];
 
@@ -359,16 +357,15 @@ describe('the order form of a developer', () => {
     ).toEqual(['root_params_name', 'root_template']);
     expect(screen.getByRole('button', { name: /Size/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Region/ })).toBeNull();
-    // fixed before hidden until claim-machinery-api#179: the profile's
-    // hidden teardown cannot be told from a fixed one, so it is listed too.
+    // the profile's hidden teardown is not listed (#179).
     expect(screen.getByText(/^Fixed for this order:/).textContent).toBe(
-      'Fixed for this order: Storage target: s3-a · Teardown policy: Delete · Region: eu',
+      'Fixed for this order: Storage target: s3-a · Region: eu',
     );
     expect(screen.getByText('Visible to: you + team-a')).toBeInTheDocument();
     expect(
       screen.getByText('team-a can also cancel and tear it down.'),
     ).toBeInTheDocument();
-    for (const hidden of ['Secret namespace', 'Ordered for']) {
+    for (const hidden of ['Secret namespace', 'Ordered for', 'Teardown']) {
       expect(screen.queryByText(new RegExp(hidden))).toBeNull();
     }
   });
@@ -393,7 +390,7 @@ describe('the order form of a developer', () => {
     expect(
       screen.getByText('you + team-a (set by your role)'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Delete (set by your role)')).toBeInTheDocument();
+    expect(screen.queryByText(/Teardown/)).toBeNull();
     expect(screen.queryByText(/Secret namespace/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
