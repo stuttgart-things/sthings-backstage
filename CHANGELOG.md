@@ -1,3 +1,10 @@
+## [1.57.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.57.0...v1.57.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **machinery-order:** hidden before fixed again (claim-machinery-api[#179](https://github.com/stuttgart-things/sthings-backstage/issues/179)) ([#354](https://github.com/stuttgart-things/sthings-backstage/issues/354)) ([1a8a2b5](https://github.com/stuttgart-things/sthings-backstage/commit/1a8a2b579fe8fc80030b23ae9bab9ce6fef953b2)), closes [#337](https://github.com/stuttgart-things/sthings-backstage/issues/337)
+
 # [1.57.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.56.1...v1.57.0) (2026-12-07)
 
 
