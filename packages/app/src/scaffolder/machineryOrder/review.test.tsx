@@ -118,6 +118,73 @@ describe('reviewRows', () => {
   it('copes with no value', () => {
     expect(reviewRows(PARAMS, undefined).length).toBeGreaterThan(0);
   });
+
+  describe('a parameter with only one allowed value (#350)', () => {
+    const ONE: TemplateParameter[] = [
+      { name: 'name', title: 'Name', type: 'string', required: true },
+      {
+        // A role profile narrowed the enum to one value.
+        name: 'provider_config',
+        title: 'MinIO',
+        type: 'string',
+        enum: ['minio'],
+        default: 'minio',
+      },
+      {
+        name: 'use_case',
+        title: 'Use case',
+        type: 'string',
+        enum: ['dev', 'prod'],
+        default: 'prod',
+      },
+      {
+        name: 'deletion_policy',
+        title: 'On Teardown',
+        type: 'string',
+        enum: ['Delete', 'DeleteIfEmpty', 'Orphan'],
+        default: 'DeleteIfEmpty',
+        enumWhen: { use_case: { dev: ['DeleteIfEmpty'] } },
+      },
+      {
+        name: 'region',
+        title: 'Region',
+        type: 'string',
+        enum: ['eu'],
+        default: 'eu',
+        fixed: true,
+      },
+    ];
+
+    it('marks a single-value enum from the profile as the only option', () => {
+      const rows = reviewRows(ONE, { name: 'b' }, {});
+      expect(text(rows).MinIO).toBe('minio (only option)');
+      expect(rows.find(r => r.name === 'provider_config')?.source).toBe('only');
+    });
+
+    it('also when the value given is that one value', () => {
+      const rows = reviewRows(ONE, { name: 'b', provider_config: 'minio' });
+      expect(text(rows).MinIO).toBe('minio (only option)');
+    });
+
+    it('marks an enum narrowed to one value by enumWhen as the only option', () => {
+      const rows = reviewRows(ONE, { name: 'b', use_case: 'dev' }, {});
+      expect(text(rows)['On Teardown']).toBe('DeleteIfEmpty (only option)');
+      expect(text(rows)['Use case']).toBe('dev');
+    });
+
+    it('keeps (default) where there was a choice', () => {
+      const rows = reviewRows(ONE, { name: 'b' }, {});
+      expect(text(rows)['Use case']).toBe('prod (default)');
+      // prod does not narrow it: three values allowed.
+      expect(text(rows)['On Teardown']).toBe('DeleteIfEmpty (default)');
+    });
+
+    it('keeps (set by your role) for a fixed parameter', () => {
+      const rows = reviewRows(ONE, { name: 'b' }, {});
+      expect(text(rows).Region).toBe('eu (set by your role)');
+      expect(rows.find(r => r.name === 'region')?.source).toBe('fixed');
+    });
+  });
 });
 
 describe('orderReviewState', () => {
@@ -199,8 +266,10 @@ describe('OrderReviewStep in the scaffolder form', () => {
     ],
   };
 
-  it('shows the defaults on the review and sends only what was filled in', async () => {
-    const onCreate = jest.fn(async () => {});
+  async function renderOrder(
+    parameters: TemplateParameter[],
+    onCreate: jest.Mock,
+  ) {
     await renderInTestApp(
       <TestApiProvider
         apis={[
@@ -213,9 +282,7 @@ describe('OrderReviewStep in the scaffolder form', () => {
             machineryOrderApiRef,
             {
               listTemplates: jest.fn(),
-              getTemplate: jest.fn(async () =>
-                template([PARAMS[0], PARAMS[1], PARAMS[2]]),
-              ),
+              getTemplate: jest.fn(async () => template(parameters)),
               listManagementClusters: jest.fn(),
               getOrder: jest.fn(),
             },
@@ -239,6 +306,11 @@ describe('OrderReviewStep in the scaffolder form', () => {
         </SecretsContextProvider>
       </TestApiProvider>,
     );
+  }
+
+  it('shows the defaults on the review and sends only what was filled in', async () => {
+    const onCreate = jest.fn(async () => {});
+    await renderOrder([PARAMS[0], PARAMS[1], PARAMS[2]], onCreate);
     fireEvent.change(await screen.findByLabelText(/^Name/), {
       target: { value: 'my-bucket' },
     });
@@ -252,6 +324,49 @@ describe('OrderReviewStep in the scaffolder form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
     // The order is what the field sent: no defaults written into it.
+    expect(onCreate).toHaveBeenCalledWith({
+      template: 'bucket',
+      params: { name: 'my-bucket' },
+    });
+  });
+
+  it('marks single-value parameters as the only option and sends nothing for them (#350)', async () => {
+    const onCreate = jest.fn(async () => {});
+    await renderOrder(
+      [
+        PARAMS[0],
+        {
+          name: 'provider_config',
+          title: 'MinIO',
+          type: 'string',
+          enum: ['minio'],
+          default: 'minio',
+        },
+        {
+          name: 'deletion_policy',
+          title: 'On Teardown',
+          type: 'string',
+          enum: ['DeleteIfEmpty'],
+          default: 'DeleteIfEmpty',
+        },
+        PARAMS[1],
+      ],
+      onCreate,
+    );
+    fireEvent.change(await screen.findByLabelText(/^Name/), {
+      target: { value: 'my-bucket' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+
+    expect(await screen.findByText('minio (only option)')).toBeInTheDocument();
+    expect(screen.getByText('DeleteIfEmpty (only option)')).toBeInTheDocument();
+    // Size had a choice: still the default.
+    expect(screen.getByText('M (default)')).toBeInTheDocument();
+    expect(screen.queryByText(/minio \(default\)/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    // Payload unchanged: the only option is not written into the order.
     expect(onCreate).toHaveBeenCalledWith({
       template: 'bucket',
       params: { name: 'my-bucket' },
