@@ -1,3 +1,10 @@
+## [1.57.2](https://github.com/stuttgart-things/sthings-backstage/compare/v1.57.1...v1.57.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **scaffolder:** mark single-option parameters as (only option) in order review ([#361](https://github.com/stuttgart-things/sthings-backstage/issues/361)) ([ae59ec1](https://github.com/stuttgart-things/sthings-backstage/commit/ae59ec17c4c92f048aced681c6caa3735d280a5e)), closes [#350](https://github.com/stuttgart-things/sthings-backstage/issues/350)
+
 ## [1.57.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.57.0...v1.57.1) (2026-12-07)
 
 
