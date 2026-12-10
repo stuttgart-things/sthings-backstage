@@ -22,6 +22,7 @@ import {
   asText,
   DEFAULT_TEMPLATE_FIELD,
   evaluateOrder,
+  isCollapsed,
   MANAGEMENT_CLUSTER_PARAMETER,
   OrderContext,
   orderContext,
@@ -31,6 +32,7 @@ import {
 } from './MachineryOrderParameters';
 import {
   CatalogTemplate,
+  FieldState,
   isEmpty,
   TemplateParameter,
   Values,
@@ -45,6 +47,7 @@ export const PARAMETERS_FIELD = 'MachineryOrderParameters';
 export const REVIEW_MESSAGES = {
   default: (v: string) => `${v} (default)`,
   fixed: (v: string) => `${v} (set by your role)`,
+  onlyOption: (v: string) => `${v} (only option)`,
   fromLogin: 'Set from your sign-in',
   fromService: 'Set when the order is placed',
   notSet: 'Not set',
@@ -52,7 +55,14 @@ export const REVIEW_MESSAGES = {
 
 /** Where a reviewed value comes from. */
 export type ReviewSource =
-  'given' | 'default' | 'fixed' | 'login' | 'service' | 'cluster' | 'unset';
+  | 'given'
+  | 'default'
+  | 'fixed'
+  | 'only'
+  | 'login'
+  | 'service'
+  | 'cluster'
+  | 'unset';
 
 /** One parameter as the review page shows it. */
 export interface ReviewRow {
@@ -65,12 +75,16 @@ export interface ReviewRow {
 const hasDefault = (p: TemplateParameter) =>
   p.default !== undefined && p.default !== null;
 
-/** One reviewed parameter, given its sent value (sent[p.name]). */
+/**
+ * One reviewed parameter, given its field state (allowed values after
+ * enumWhen, effective value) and its sent value (sent[p.name]).
+ */
 function reviewValue(
-  p: TemplateParameter,
+  f: FieldState,
   sent: Values,
   ctx: OrderContext,
 ): Pick<ReviewRow, 'text' | 'source'> {
+  const p = f.parameter;
   if (p.fixed && hasDefault(p)) {
     const v = p.identity === 'owner' ? ownerText(p.default) : asText(p.default);
     return { text: REVIEW_MESSAGES.fixed(v), source: 'fixed' };
@@ -89,6 +103,15 @@ function reviewValue(
       };
     }
     return { text: REVIEW_MESSAGES.fromService, source: 'service' };
+  }
+  // An enum that allows only the value it has: the form shows it in the
+  // "Fixed for this order" line (#337), the review marks it the same way
+  // (#350). Not "(default)": there was nothing else to choose.
+  if (f.display === 'input' && isCollapsed(f, f.value)) {
+    return {
+      text: REVIEW_MESSAGES.onlyOption(asText(f.value)),
+      source: 'only',
+    };
   }
   const v = sent[p.name];
   if (p.identity === 'owner') {
@@ -110,8 +133,10 @@ function reviewValue(
 /**
  * The parameters that take effect for the sent values, in template order,
  * with their effective values: what was given, else the default (marked),
- * else what sets it (role, sign-in, the service). A parameter whose
- * showWhen does not match, or that the template hides, is left out.
+ * else what sets it (role, sign-in, the service). A value that was the
+ * only one allowed (after enumWhen) is marked as such, not as a default.
+ * A parameter whose showWhen does not match, or that the template hides,
+ * is left out.
  */
 export function reviewRows(
   params: TemplateParameter[],
@@ -124,7 +149,7 @@ export function reviewRows(
     .map(f => ({
       name: f.parameter.name,
       label: f.parameter.title || f.parameter.name,
-      ...reviewValue(f.parameter, values, ctx),
+      ...reviewValue(f, values, ctx),
     }));
 }
 

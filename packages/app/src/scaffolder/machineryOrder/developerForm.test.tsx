@@ -386,7 +386,8 @@ describe('the order form of a developer', () => {
     expect(await screen.findByText('dev-logs')).toBeInTheDocument();
     expect(screen.getByText('Not set')).toBeInTheDocument(); // size
     expect(screen.getByText('s3-a (set by your role)')).toBeInTheDocument();
-    expect(screen.getByText('eu (default)')).toBeInTheDocument();
+    // One allowed value: no choice, not a default (#350).
+    expect(screen.getByText('eu (only option)')).toBeInTheDocument();
     expect(
       screen.getByText('you + team-a (set by your role)'),
     ).toBeInTheDocument();
