@@ -9,8 +9,8 @@ there is nothing to copy.
 | [`catalog-backend-module-sthings-vms`](./catalog-backend-module-sthings-vms) | Entity provider: VM inventories (Proxmox) → catalog                                                             |
 | [`sthings-common`](./sthings-common)                                         | Shared by app and backend: platform groups of the permission policy, the order placement marker (not published) |
 
-The older plugins under `packages/backend/src/plugins/` (claim-machinery,
-claim-registry, yaml-utils, template-audience) will move here one by one.
+The older plugins under `packages/backend/src/plugins/` (claim-registry,
+yaml-utils, template-audience) will move here one by one.
 
 ## New plugin
 

@@ -28,9 +28,6 @@ backend.add(
 // roadiehq scaffolder utils (merge, json/yaml manipulation, etc.)
 backend.add(import('@roadiehq/scaffolder-backend-module-utils/new-backend'));
 
-// claim-machinery scaffolder module
-backend.add(import('./plugins/scaffolder-claim-machinery'));
-
 // Ordering through machinery-order-service (#291): the action
 // machinery-order:create and /api/orders for the scaffolder fields, both with
 // the user's own ZITADEL token. Off (clear error, 503) unless

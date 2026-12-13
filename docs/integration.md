@@ -144,10 +144,11 @@ worker-step` → Worker steps; `audience: developers` → Self-Service; tag
 
 ## Claims
 
-Crossplane claims are ordered through Claim Machinery
-([Claim Machinery Plugin](claim-machinery-plugin.md)). The portal does not know
-the claim templates itself; it asks the Claim Machinery API for them. To offer
-a new claim:
+Crossplane claims are ordered through machinery-order-service with the
+template "Order from catalog"
+([Ordering through machinery-order-service](machinery-order.md)). The portal
+does not know the claim templates itself; the order service's catalog lists
+them, from the Claim Machinery API behind it. To offer a new claim:
 
 1. Write a `ClaimTemplate` (`apiVersion: resources.stuttgart-things.com/v1alpha1`)
    next to its KCL module in
@@ -156,7 +157,7 @@ a new claim:
 2. Add its raw URL to the profile of the Claim Machinery instance that should
    offer it, e.g. `claim-machinery-api/profiles/machinery.yaml`.
 3. Once that instance runs with the updated profile, the claim appears in the
-   Claim Machinery picker of every template that uses one (e.g. `create-xrs-pr`).
+   template picker of "Order from catalog" (`order-from-catalog`).
 
 ## Offerings and announcements
 

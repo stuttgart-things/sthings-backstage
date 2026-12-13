@@ -17,7 +17,7 @@ This Backstage instance serves as the central developer portal for Stuttgart Thi
 | Topic                                                         | Description                                                                   |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | [Scaffolding](scaffolding.md)                                 | How this Backstage instance was created                                       |
-| [Claim Machinery Plugin](claim-machinery-plugin.md)           | Integration with Claim Machinery API for scaffolder templates                 |
+| [Ordering (machinery-order-service)](machinery-order.md)      | Orders through machinery-order-service with the user's own token              |
 | [YAML Utils Module](yaml-utils-module.md)                     | Scaffolder action for parsing YAML files in template workflows                |
 | [GitHub Integration](github-integration.md)                   | GitHub plugin and OAuth configuration                                         |
 | [GitHub Scaffolder Module](github-scaffolder-module.md)       | Extended GitHub actions for software templates                                |
