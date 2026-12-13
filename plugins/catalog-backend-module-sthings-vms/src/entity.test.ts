@@ -66,6 +66,23 @@ describe('vmToEntity', () => {
     ]);
   });
 
+  it('names the order ID of the claim that built it (#357)', () => {
+    const claim = {
+      owner: 'user:default/biff',
+      kind: 'NativeProxmoxVM',
+      name: 'homerun2-test1-vm',
+      namespace: 'default',
+      orderEntity: 'homerun2-test1-vm-order',
+    };
+    expect(
+      vmToEntity(homerun2, defaults, { ...claim, orderId: 'ord-0123abcd' })
+        .metadata.annotations?.['stuttgart-things.com/order-id'],
+    ).toBe('ord-0123abcd');
+    expect(
+      vmToEntity(homerun2, defaults, claim).metadata.annotations,
+    ).not.toHaveProperty('stuttgart-things.com/order-id');
+  });
+
   it('marks templates as vm-template', () => {
     const entity = vmToEntity(
       { ...homerun2, name: 'ubuntu26-base-os', template: true, tags: [] },

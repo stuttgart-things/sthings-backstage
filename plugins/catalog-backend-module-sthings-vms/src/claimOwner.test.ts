@@ -85,6 +85,16 @@ describe('ClaimOwnerIndex', () => {
     expect(index.lookup('proxmox', 'doc')?.owner).toBe('user:default/doc');
   });
 
+  it('keeps the order ID of an order placed through the order service', () => {
+    const index = new ClaimOwnerIndex([
+      claim('biff-vm', {
+        'stuttgart-things.com/owner': 'user:default/biff',
+        'stuttgart-things.com/order-id': 'ord-0123abcd',
+      }),
+    ]);
+    expect(index.lookup('proxmox', 'biff')?.orderId).toBe('ord-0123abcd');
+  });
+
   it('joins by hypervisor kind, not by name alone', () => {
     const index = new ClaimOwnerIndex([
       claim('a-vm', { 'stuttgart-things.com/owner': 'user:default/a' }),
