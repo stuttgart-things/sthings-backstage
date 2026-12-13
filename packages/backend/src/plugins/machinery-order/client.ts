@@ -67,6 +67,20 @@ export class OrderServiceClient {
     return `${this.uiUrl}/ui/orders/${encodeURIComponent(id)}`;
   }
 
+  /**
+   * Opens a stream of server-sent events at path with the user's token. No
+   * timeout: the stream lives until signal aborts or the service ends it.
+   */
+  stream(path: string, token: string, signal: AbortSignal): Promise<Response> {
+    return this.fetchFn(`${this.baseUrl}${path}`, {
+      headers: {
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${token}`,
+      },
+      signal,
+    });
+  }
+
   /** Calls path (starting with /api/v1/) with the user's token. */
   async call(
     path: string,

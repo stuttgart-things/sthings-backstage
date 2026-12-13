@@ -5,6 +5,7 @@ import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstag
 import { createMachineryOrderAction } from './action';
 import { errorMessage, OrderServiceClient } from './client';
 import { createOrdersRouter } from './router';
+import { filterBlock, splitBlocks } from './sse';
 
 const TOKEN = 'zitadel-access-token-of-the-user';
 
@@ -240,6 +241,7 @@ describe('createOrdersRouter', () => {
     '/orders/.',
     '/orders/%2E%2E',
     '/orders/ord.1',
+    '/orders/%2E%2E/usage',
   ])('is 400 for %s and does not call the service', async path => {
     const svc = await fakeOrderService({
       'GET /api/v1/': { status: 200, body: { leaked: true } },
@@ -261,17 +263,22 @@ describe('createOrdersRouter', () => {
     const svc = await fakeOrderService({
       'GET /api/v1/templates/minio-bucket.v2': { status: 200, body: {} },
       'GET /api/v1/orders/ord-0123abcd': { status: 200, body: {} },
+      'GET /api/v1/orders/ord-0123abcd/usage': {
+        status: 200,
+        body: { text: '# Use it' },
+      },
     });
     const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
     try {
       for (const path of [
         '/templates/minio-bucket.v2',
         '/orders/ord-0123abcd',
+        '/orders/ord-0123abcd/usage',
       ]) {
         const res = await rawGet(s.url, path, { 'X-Order-Token': TOKEN });
         expect(res.status).toBe(200);
       }
-      expect(svc.seen).toHaveLength(2);
+      expect(svc.seen).toHaveLength(3);
     } finally {
       s.close();
       svc.close();
@@ -306,6 +313,154 @@ describe('createOrdersRouter', () => {
       });
     } finally {
       s.close();
+    }
+  });
+});
+
+describe('order watch', () => {
+  const event = (name: string, phase: string, type = 'MODIFIED') =>
+    `event: order\ndata: ${JSON.stringify({
+      type,
+      order: { metadata: { name }, status: { phase } },
+    })}\n\n`;
+
+  it('splits blocks and keeps the unfinished rest', () => {
+    expect(
+      splitBlocks(': a\r\n\r\nevent: order\ndata: 1\n\nevent: or'),
+    ).toEqual({
+      blocks: [': a', 'event: order\ndata: 1'],
+      rest: 'event: or',
+    });
+  });
+
+  it("passes on only the order's events and comments", () => {
+    expect(filterBlock(event('ord-1', 'Ready').trim(), 'ord-1')).toBe(
+      event('ord-1', 'Ready'),
+    );
+    expect(
+      filterBlock(event('ord-2', 'Ready').trim(), 'ord-1'),
+    ).toBeUndefined();
+    expect(filterBlock(': keepalive', 'ord-1')).toBe(': keepalive\n\n');
+    expect(
+      filterBlock('event: order\ndata: {not json', 'ord-1'),
+    ).toBeUndefined();
+    expect(filterBlock('event: other\ndata: {}', 'ord-1')).toBeUndefined();
+  });
+
+  /** Fake watch: answers status, then writes chunks and ends. */
+  async function fakeWatch(
+    status: number,
+    chunks: string[],
+  ): Promise<{ url: string; seen: Seen[]; close: () => void }> {
+    const seen: Seen[] = [];
+    const server: Server = createServer((req, res) => {
+      seen.push({
+        method: req.method!,
+        path: req.url!,
+        authorization: req.headers.authorization,
+      });
+      if (status !== 200) {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'forbidden' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const c of chunks) res.write(c);
+      res.end();
+    });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      seen,
+      close: () => {
+        server.closeAllConnections();
+        server.close();
+      },
+    };
+  }
+
+  async function serveRouter(client?: OrderServiceClient) {
+    const app = express();
+    app.use(
+      createOrdersRouter({
+        client,
+        logger: logger as any,
+        requireUser: async () => ({}),
+      }),
+    );
+    const server = app.listen(0);
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      close: () => {
+        server.closeAllConnections();
+        server.close();
+      },
+    };
+  }
+
+  it("streams only the order's events with the order token", async () => {
+    const other = event('ord-2', 'Ready');
+    const mine = event('ord-1', 'Merged');
+    // One event split across chunks, as TCP may deliver it.
+    const svc = await fakeWatch(200, [
+      ': watching orders\n\n',
+      other,
+      mine.slice(0, 20),
+      mine.slice(20),
+    ]);
+    const s = await serveRouter(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const res = await fetch(`${s.url}/orders/ord-1/watch`, {
+        headers: { 'X-Order-Token': TOKEN },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toMatch(/text\/event-stream/);
+      const text = await res.text();
+      expect(text).toContain(mine);
+      expect(text).not.toContain('ord-2');
+      expect(svc.seen).toEqual([
+        {
+          method: 'GET',
+          path: '/api/v1/orders/watch',
+          authorization: `Bearer ${TOKEN}`,
+        },
+      ]);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('passes an error of the service through before streaming', async () => {
+    const svc = await fakeWatch(403, []);
+    const s = await serveRouter(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const res = await fetch(`${s.url}/orders/ord-1/watch`, {
+        headers: { 'X-Order-Token': TOKEN },
+      });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: 'forbidden' });
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('is 401 without an order token and 400 for an invalid id', async () => {
+    const svc = await fakeWatch(200, []);
+    const s = await serveRouter(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      expect((await fetch(`${s.url}/orders/ord-1/watch`)).status).toBe(401);
+      const bad = await rawGet(s.url, '/orders/%2E%2E/watch', {
+        'X-Order-Token': TOKEN,
+      });
+      expect(bad.status).toBe(400);
+      expect(svc.seen).toHaveLength(0);
+    } finally {
+      s.close();
+      svc.close();
     }
   });
 });
@@ -362,6 +517,7 @@ describe('machinery-order:create', () => {
         uiUrl: 'https://orders.example',
       }),
       pollIntervalMs: 1,
+      appBaseUrl: 'https://backstage.example/',
     });
     const { ctx, outputs, lines } = context(input, { orderToken: TOKEN });
     try {
@@ -375,6 +531,7 @@ describe('machinery-order:create', () => {
       expect(outputs).toEqual({
         orderId: 'ord-1',
         orderUrl: 'https://orders.example/ui/orders/ord-1',
+        orderPageUrl: 'https://backstage.example/orders/ord-1',
         phase: 'PROpen',
         pullRequestUrl: 'https://github.com/x/y/pull/7',
       });
@@ -585,7 +742,8 @@ describe('machinery-order:create', () => {
       'POST /api/v1/orders': { status: 201, body: order('Ordered') },
       'GET /api/v1/orders/ord-1': {
         status: 200,
-        body: order('Failed', undefined, { statusMessage: 'name is taken' }),
+        // status.message, as the order service names it
+        body: order('Failed', undefined, { message: 'name is taken' }),
       },
     });
     const action = createMachineryOrderAction({
