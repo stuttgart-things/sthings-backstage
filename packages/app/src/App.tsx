@@ -69,6 +69,7 @@ import { catalogUnprocessedEntitiesPlugin } from '@backstage/plugin-catalog-unpr
 import { NotificationsPage } from '@backstage/plugin-notifications';
 import { AnnouncementsPage } from '@backstage-community/plugin-announcements';
 import { OfferingsPage } from './components/offerings/OfferingsPage';
+import { OrderPage } from './components/orders';
 import { RequirePermission } from '@backstage/plugin-permission-react';
 import { SignalsDisplay } from '@backstage/plugin-signals';
 
@@ -195,6 +196,8 @@ const routes = (
     <Route path="/notifications" element={<NotificationsPage />} />
     <Route path="/announcements" element={<AnnouncementsPage />} />
     <Route path="/offerings" element={<OfferingsPage />} />
+    {/* Status and "How to use" of one order by ID (#357); machinery-order:create links here. */}
+    <Route path="/orders/:orderId" element={<OrderPage />} />
     <Route
       path="/devtools/*"
       element={

@@ -56,6 +56,7 @@ export const machineryOrderScaffolderModule = createBackendModule({
         scaffolderActions.addActions(
           createMachineryOrderAction({
             client: OrderServiceClient.fromConfig(config),
+            appBaseUrl: config.getOptionalString('app.baseUrl'),
           }),
         );
       },

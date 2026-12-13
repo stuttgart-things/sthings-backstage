@@ -84,6 +84,22 @@ describe('claimToEntity', () => {
     ]);
   });
 
+  it('keeps the order ID for the status and usage cards (#357)', () => {
+    const e = claimToEntity(
+      {
+        ...ordered,
+        annotations: {
+          ...ordered.annotations,
+          'stuttgart-things.com/order-id': 'ord-0123abcd',
+        },
+      },
+      defaults,
+    );
+    expect(e.metadata.annotations?.['stuttgart-things.com/order-id']).toBe(
+      'ord-0123abcd',
+    );
+  });
+
   it('falls back to the requester, then to the default owner', () => {
     const byUser = claimToEntity(
       {
@@ -100,6 +116,9 @@ describe('claimToEntity', () => {
 
     const old = claimToEntity({ ...ordered, annotations: {} }, defaults);
     expect(old.spec?.owner).toBe('team-infrastructure');
+    expect(old.metadata.annotations).not.toHaveProperty(
+      'stuttgart-things.com/order-id',
+    );
     expect(old.metadata.annotations).not.toHaveProperty(
       'backstage.stuttgart-things.com/requested-by',
     );

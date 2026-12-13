@@ -5,6 +5,7 @@ import {
 } from '@backstage/catalog-model';
 import { VmRecord } from './types';
 import { claimRef, VM_CLAIM_ANNOTATION, VmClaim } from './claimOwner';
+import { ORDER_ID_ANNOTATION } from './machinery';
 
 export const VM_ANNOTATION_PREFIX = 'vm.stuttgart-things.com';
 
@@ -65,6 +66,7 @@ export function vmToEntity(
   }
   if (vm.os) annotations[`${VM_ANNOTATION_PREFIX}/os`] = vm.os;
   if (claim) annotations[VM_CLAIM_ANNOTATION] = claimRef(claim);
+  if (claim?.orderId) annotations[ORDER_ID_ANNOTATION] = claim.orderId;
 
   const description = vmDescription(vm);
 

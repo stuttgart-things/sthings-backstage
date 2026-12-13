@@ -56,6 +56,7 @@ import { TechDocsAddons } from '@backstage/plugin-techdocs-react';
 import { VmDetailsCard } from './VmDetailsCard';
 import { hasLiveVmInfo, VmLiveInfoCard } from './VmLiveInfoCard';
 import { ClusterDetailsCard } from './ClusterDetailsCard';
+import { EntityOrderCards, hasOrderId } from '../orders';
 import { ClusterDeploymentsCard } from './ClusterDeploymentsCard';
 import { ReportIssue } from '@backstage/plugin-techdocs-module-addons-contrib';
 
@@ -299,6 +300,12 @@ const vmPage = (
             </Grid>
           </EntitySwitch.Case>
         </EntitySwitch>
+        {/* The order that built the VM (#357): status and "How to use". */}
+        <EntitySwitch>
+          <EntitySwitch.Case if={hasOrderId}>
+            <EntityOrderCards />
+          </EntitySwitch.Case>
+        </EntitySwitch>
         <Grid item md={6} xs={12}>
           <EntityCatalogGraphCard height={400} />
         </Grid>
@@ -338,6 +345,36 @@ const clusterPage = (
         </Grid>
         <Grid item md={12} xs={12}>
           <EntityCatalogGraphCard height={400} />
+        </Grid>
+      </Grid>
+    </EntityLayout.Route>
+  </EntityLayout>
+);
+
+/**
+ * Orders mirrored from machinery (`type: machinery-order`, sthings-vms
+ * provider). With the order ID annotation (orders placed through
+ * machinery-order-service) they show the order's status and "How to use"
+ * (#357); without one they look like before.
+ */
+const orderPage = (
+  <EntityLayout>
+    <EntityLayout.Route path="/" title="Overview">
+      <Grid container spacing={3} alignItems="stretch">
+        {entityWarningContent}
+        <Grid item md={6} xs={12}>
+          <EntityAboutCard />
+        </Grid>
+        <EntitySwitch>
+          <EntitySwitch.Case if={hasOrderId}>
+            <EntityOrderCards />
+          </EntitySwitch.Case>
+        </EntitySwitch>
+        <Grid item md={6} xs={12}>
+          <EntityCatalogGraphCard height={400} />
+        </Grid>
+        <Grid item md={6} xs={12}>
+          <EntityLinksCard />
         </Grid>
       </Grid>
     </EntityLayout.Route>
@@ -505,6 +542,10 @@ export const entityPage = (
     <EntitySwitch.Case if={isKind('system')} children={systemPage} />
     <EntitySwitch.Case if={isKind('domain')} children={domainPage} />
     <EntitySwitch.Case if={isVm} children={vmPage} />
+    <EntitySwitch.Case
+      if={isResourceType('machinery-order')}
+      children={orderPage}
+    />
     <EntitySwitch.Case
       if={isResourceType('kubernetes-cluster')}
       children={clusterPage}

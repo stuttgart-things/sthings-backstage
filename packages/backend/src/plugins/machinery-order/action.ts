@@ -8,6 +8,20 @@ export interface MachineryOrderActionOptions {
   client?: OrderServiceClient;
   /** Pause between status reads while waiting for the pull request. */
   pollIntervalMs?: number;
+  /**
+   * Base URL of this Backstage app (app.baseUrl), for the link to the
+   * order's status page `/orders/<id>` (#357). Unset: no link.
+   */
+  appBaseUrl?: string;
+}
+
+/** Link to the order's status page in this Backstage app. */
+export function orderPageUrl(
+  appBaseUrl: string | undefined,
+  id: string,
+): string | undefined {
+  const base = appBaseUrl?.trim().replace(/\/+$/, '');
+  return base ? `${base}/orders/${encodeURIComponent(id)}` : undefined;
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -22,7 +36,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 export function createMachineryOrderAction(
   options: MachineryOrderActionOptions,
 ) {
-  const { client, pollIntervalMs = 3000 } = options;
+  const { client, pollIntervalMs = 3000, appBaseUrl } = options;
 
   return createTemplateAction({
     id: 'machinery-order:create',
@@ -72,6 +86,13 @@ export function createMachineryOrderAction(
             .optional()
             .describe(
               'Page of the order in the order service UI (only with machineryOrder.uiUrl)',
+            ),
+        orderPageUrl: z =>
+          z
+            .string()
+            .optional()
+            .describe(
+              "The order's status page in Backstage (phase, who it waits on, how to use it)",
             ),
         phase: z =>
           z.string().describe('Phase of the order when the action ended'),
@@ -157,6 +178,8 @@ export function createMachineryOrderAction(
       );
       ctx.output('orderId', id);
       if (orderUrl) ctx.output('orderUrl', orderUrl);
+      const pageUrl = orderPageUrl(appBaseUrl, id);
+      if (pageUrl) ctx.output('orderPageUrl', pageUrl);
 
       const prUrl = (o: any): string | undefined =>
         o?.status?.delivery?.pullRequest?.url || undefined;
@@ -197,9 +220,11 @@ export function createMachineryOrderAction(
       ctx.output('phase', phase);
       if (phase === 'Failed' || phase === 'Cancelled') {
         throw new Error(
-          `Order ${id} is ${phase}: ${order?.status?.statusMessage || 'no message'}${
-            orderUrl ? ` (${orderUrl})` : ''
-          }`,
+          `Order ${id} is ${phase}: ${
+            order?.status?.message ||
+            order?.status?.statusMessage ||
+            'no message'
+          }${orderUrl ? ` (${orderUrl})` : ''}`,
         );
       }
       const url = prUrl(order);

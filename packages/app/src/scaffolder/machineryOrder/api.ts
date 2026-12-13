@@ -6,6 +6,8 @@
  *   GET /api/orders/templates/:name      one template, effective schema
  *   GET /api/orders/management-clusters  clusters and their rules
  *   GET /api/orders/orders/:id           one order
+ *   GET /api/orders/orders/:id/usage     its usage text ("How to use")
+ *   GET /api/orders/orders/:id/watch     its changes (server-sent events)
  *
  * `fetchApi` sends the Backstage token in Authorization; the user's
  * ZITADEL access token goes in `X-Order-Token` and is passed per call, so
@@ -54,16 +56,89 @@ export interface ManagementClusterList {
   items: ManagementClusterInfo[];
 }
 
-/** The parts of an order (`GET /api/orders/orders/:id`) the fields read. */
+/** A pull request of an order (`status.delivery.pullRequest`). */
+export interface OrderPullRequest {
+  number?: number;
+  url?: string;
+  /** open, closed or merged */
+  state?: string;
+}
+
+/** One entry of `status.history`. */
+export interface OrderPhaseTransition {
+  phase: string;
+  /** RFC 3339 */
+  time: string;
+  message?: string;
+}
+
+/**
+ * The parts of an order (`GET /api/orders/orders/:id`) the fields and the
+ * order cards read; the service's `api/v1alpha1` Order.
+ */
 export interface MachineryOrder {
   metadata: { name: string; [key: string]: unknown };
-  spec?: { [key: string]: unknown };
-  status?: {
-    phase?: string;
-    statusMessage?: string;
-    delivery?: { pullRequest?: { url?: string } };
+  spec?: {
+    template?: string;
+    placement?: { managementCluster?: string };
+    autoMerge?: { rule?: string };
+    teardown?: { autoMerge?: { rule?: string } };
     [key: string]: unknown;
   };
+  status?: {
+    phase?: string;
+    /** Why the order is in its phase, e.g. why it failed. */
+    message?: string;
+    placement?: { managementCluster?: string };
+    delivery?: { pullRequest?: OrderPullRequest };
+    flux?: { lastAppliedRevision?: string; appliedAt?: string };
+    live?: {
+      found?: boolean;
+      ready?: boolean;
+      statusMessage?: string;
+      observedAt?: string;
+    };
+    usage?: { renderedAt?: string };
+    history?: OrderPhaseTransition[];
+    teardown?: { delivery?: { pullRequest?: OrderPullRequest } };
+    [key: string]: unknown;
+  };
+}
+
+/** One part of an order's usage text (`status.usage.parts`). */
+export interface OrderUsagePart {
+  /** template, cluster or runtime */
+  kind: string;
+  /** user (default) or platform; platform parts reach platform callers only. */
+  audience?: string;
+  title?: string;
+  /** Markdown */
+  text: string;
+}
+
+/** `GET /api/orders/orders/:id/usage`: the order's usage text (#72, #357). */
+export interface OrderUsage {
+  /** Markdown, the user-facing parts joined. */
+  text: string;
+  renderedAt?: string;
+  /** Why a part could not be rendered. */
+  error?: string;
+  parts?: OrderUsagePart[];
+}
+
+/** One event of `GET /api/orders/orders/:id/watch`. */
+export interface OrderWatchEvent {
+  /** ADDED, MODIFIED or DELETED (deleted, or no longer visible). */
+  type: string;
+  order: MachineryOrder;
+}
+
+export interface WatchOrderOptions {
+  /** Ends the watch. */
+  signal: AbortSignal;
+  /** The stream is open: changes from now on arrive as events. */
+  onOpen?: () => void;
+  onEvent: (event: OrderWatchEvent) => void;
 }
 
 export interface MachineryOrderApi {
@@ -75,6 +150,17 @@ export interface MachineryOrderApi {
   listManagementClusters(token: string): Promise<ManagementClusterList>;
   /** One order of the user. */
   getOrder(id: string, token: string): Promise<MachineryOrder>;
+  /** The usage text of an order; 404 while it is not Ready. */
+  getOrderUsage(id: string, token: string): Promise<OrderUsage>;
+  /**
+   * Follows an order's changes until the stream ends (resolves) or fails
+   * (rejects with a MachineryOrderError, e.g. 403/404 before it starts).
+   */
+  watchOrder(
+    id: string,
+    token: string,
+    options: WatchOrderOptions,
+  ): Promise<void>;
 }
 
 export const machineryOrderApiRef = createApiRef<MachineryOrderApi>({
@@ -116,6 +202,53 @@ export class MachineryOrderClient implements MachineryOrderApi {
     return this.get(`/orders/${segment(id, 'order ID')}`, token);
   }
 
+  async getOrderUsage(id: string, token: string): Promise<OrderUsage> {
+    return this.get(`/orders/${segment(id, 'order ID')}/usage`, token);
+  }
+
+  async watchOrder(
+    id: string,
+    token: string,
+    options: WatchOrderOptions,
+  ): Promise<void> {
+    if (!token) throw toMachineryOrderError(401, undefined);
+    const path = `/orders/${segment(id, 'order ID')}/watch`;
+    const base = await this.discoveryApi.getBaseUrl(ORDERS_PLUGIN_ID);
+    let res: Response;
+    try {
+      res = await this.fetchApi.fetch(`${base}${path}`, {
+        headers: { Accept: 'text/event-stream', [ORDER_TOKEN_HEADER]: token },
+        signal: options.signal,
+      });
+    } catch (e) {
+      throw networkError(e);
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => undefined);
+      throw toMachineryOrderError(res.status, body);
+    }
+    if (!res.body) throw unexpectedAnswer(res.status);
+    options.onOpen?.();
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        const { events, rest } = parseOrderEvents(buffer);
+        buffer = rest;
+        events.forEach(options.onEvent);
+      }
+    } catch (e) {
+      if (options.signal.aborted) return;
+      throw networkError(e);
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
   private async get<T>(path: string, token: string): Promise<T> {
     if (!token) {
       // The router would answer 401 without calling the service.
@@ -146,4 +279,37 @@ export class MachineryOrderClient implements MachineryOrderApi {
     }
     return body as T;
   }
+}
+
+/**
+ * The complete `order` events in a growing server-sent events text, and the
+ * unfinished rest. Comments (keepalives) and other events are skipped.
+ */
+export function parseOrderEvents(buffer: string): {
+  events: OrderWatchEvent[];
+  rest: string;
+} {
+  const blocks = buffer.replace(/\r\n?/g, '\n').split('\n\n');
+  const rest = blocks.pop() ?? '';
+  const events: OrderWatchEvent[] = [];
+  for (const block of blocks) {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith(':')) continue;
+      const i = line.indexOf(':');
+      const field = i < 0 ? line : line.slice(0, i);
+      const value = i < 0 ? '' : line.slice(i + 1).replace(/^ /, '');
+      if (field === 'event') event = value;
+      else if (field === 'data') data.push(value);
+    }
+    if (event !== 'order' || !data.length) continue;
+    try {
+      const parsed = JSON.parse(data.join('\n'));
+      if (parsed?.order?.metadata?.name) events.push(parsed);
+    } catch {
+      // a broken event: skip it, the next one carries the whole order again
+    }
+  }
+  return { events, rest };
 }

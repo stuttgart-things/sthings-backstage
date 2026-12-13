@@ -33,6 +33,12 @@ export const CLAIM_OWNER_ANNOTATION = 'stuttgart-things.com/owner';
 export const CLAIM_REQUESTED_BY_ANNOTATION =
   'stuttgart-things.com/requested-by';
 export const CLAIM_SOURCE_PATH_ANNOTATION = 'stuttgart-things.com/source-path';
+/**
+ * The order ID machinery-order-service writes on the XRs of its orders. Kept
+ * under the same key on the order and VM entities: the app shows the order's
+ * status and usage cards for it (sthings-backstage#357).
+ */
+export const ORDER_ID_ANNOTATION = 'stuttgart-things.com/order-id';
 
 export const ORDER_ANNOTATION_PREFIX = 'machinery.stuttgart-things.com';
 /** Same key as on the BackstageTemplateRun of the request templates. */
@@ -165,6 +171,8 @@ export function claimToEntity(
     annotations[`${ORDER_ANNOTATION_PREFIX}/created`] = claim.creationTimestamp;
   }
   if (requestedBy) annotations[ORDER_REQUESTED_BY_ANNOTATION] = requestedBy;
+  const orderId = ann[ORDER_ID_ANNOTATION]?.trim();
+  if (orderId) annotations[ORDER_ID_ANNOTATION] = orderId;
   const sourcePath = ann[CLAIM_SOURCE_PATH_ANNOTATION];
   if (sourcePath) {
     annotations[`${ORDER_ANNOTATION_PREFIX}/source-path`] = sourcePath;

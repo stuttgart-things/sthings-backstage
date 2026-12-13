@@ -4,6 +4,7 @@ import {
   CLAIM_OWNER_ANNOTATION,
   CLAIM_REQUESTED_BY_ANNOTATION,
   MachineryResource,
+  ORDER_ID_ANNOTATION,
   orderEntityName,
 } from './machinery';
 
@@ -56,6 +57,8 @@ export interface VmClaim {
   namespace: string;
   /** Name of the claim's order entity (`<claim>-order`). */
   orderEntity: string;
+  /** machinery-order-service order ID, for orders placed through it. */
+  orderId?: string;
 }
 
 /**
@@ -84,6 +87,9 @@ export class ClaimOwnerIndex {
         name: claim.name,
         namespace: claim.namespace ?? 'default',
         orderEntity: orderEntityName(claim),
+        ...(ann[ORDER_ID_ANNOTATION]?.trim()
+          ? { orderId: ann[ORDER_ID_ANNOTATION].trim() }
+          : {}),
       };
       const had = this.byVm.get(key);
       if (had === undefined) {
