@@ -1,3 +1,10 @@
+# [1.59.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.58.0...v1.59.0) (2026-12-13)
+
+
+### Features
+
+* order status and "How to use" cards ([#357](https://github.com/stuttgart-things/sthings-backstage/issues/357)) ([#367](https://github.com/stuttgart-things/sthings-backstage/issues/367)) ([b397ed8](https://github.com/stuttgart-things/sthings-backstage/commit/b397ed833853497302f20aca204c67afee2dfcd2)), closes [stuttgart-things#5205](https://github.com/stuttgart-things/issues/5205)
+
 # [1.58.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.57.2...v1.58.0) (2026-12-13)
 
 
