@@ -1,3 +1,10 @@
+# [1.58.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.57.2...v1.58.0) (2026-12-13)
+
+
+### Features
+
+* **scaffolder:** remove the claim-machinery order path ([#292](https://github.com/stuttgart-things/sthings-backstage/issues/292)) ([#366](https://github.com/stuttgart-things/sthings-backstage/issues/366)) ([c54c381](https://github.com/stuttgart-things/sthings-backstage/commit/c54c38192d801139c86f65c55ed14bde75ef6805)), closes [#291](https://github.com/stuttgart-things/sthings-backstage/issues/291)
+
 ## [1.57.2](https://github.com/stuttgart-things/sthings-backstage/compare/v1.57.1...v1.57.2) (2026-12-10)
 
 
