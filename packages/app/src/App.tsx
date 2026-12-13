@@ -27,9 +27,6 @@ import { HomePage } from './components/home/HomePage';
 import { Root } from './components/Root';
 import { searchPage } from './components/search/SearchPage';
 import {
-  ClaimMachineryParametersFieldExtension,
-  ClaimMachineryPickerFieldExtension,
-  ClaimMachineryMultiClaimFieldExtension,
   MachineryClaimPickerFieldExtension,
   MachineryOrderClusterPickerFieldExtension,
   MachineryOrderParametersFieldExtension,
@@ -174,9 +171,6 @@ const routes = (
       }
     >
       <ScaffolderFieldExtensions>
-        <ClaimMachineryPickerFieldExtension />
-        <ClaimMachineryParametersFieldExtension />
-        <ClaimMachineryMultiClaimFieldExtension />
         <MachineryClaimPickerFieldExtension />
         <OrderOwnerPickerFieldExtension />
         <MachineryOrderTemplatePickerFieldExtension />

@@ -50,16 +50,16 @@ kind: Resource
 metadata:
   name: offering-crossplane-claim
   title: Crossplane claim
-  description: Infrastructure as a claim from the Claim Registry, rendered and opened as a pull request by Claim Machinery.
+  description: Infrastructure as a claim from the catalog, ordered through the order service, which opens the pull request.
   annotations:
     backstage.stuttgart-things.com/offering-group: Order
     backstage.stuttgart-things.com/offering-order: '30'
     backstage.stuttgart-things.com/offering-icon: claim
-  tags: [crossplane, claim-machinery]
+  tags: [crossplane, machinery-order]
   links:
-    - url: portal:/create/templates/default/create-xrs-pr
+    - url: portal:/create/templates/default/order-from-catalog
       title: New claim
-    - url: portal:/docs/default/component/sthings-backstage/claim-machinery-plugin/
+    - url: portal:/docs/default/component/sthings-backstage/machinery-order/
       title: How it works
 spec:
   type: offering
