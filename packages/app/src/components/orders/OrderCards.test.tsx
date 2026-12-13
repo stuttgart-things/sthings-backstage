@@ -1,0 +1,238 @@
+import { screen, waitFor } from '@testing-library/react';
+import {
+  MockConfigApi,
+  renderInTestApp,
+  TestApiProvider,
+} from '@backstage/test-utils';
+import { configApiRef } from '@backstage/core-plugin-api';
+import { EntityProvider } from '@backstage/plugin-catalog-react';
+import { Entity } from '@backstage/catalog-model';
+import { oidcAuthApiRef } from '../../apis';
+import {
+  MachineryOrder,
+  MachineryOrderApi,
+  machineryOrderApiRef,
+  WatchOrderOptions,
+} from '../../scaffolder/machineryOrder/api';
+import { toMachineryOrderError } from '../../scaffolder/machineryOrder/errors';
+import { EntityOrderCards, OrderCards } from './OrderCards';
+
+const TOKEN = 'zitadel-token';
+
+function order(phase: string, status: any = {}): MachineryOrder {
+  return {
+    metadata: { name: 'ord-1' },
+    spec: { template: 'minio-bucket' },
+    status: {
+      phase,
+      placement: { managementCluster: 'mc-a' },
+      history: [
+        { phase: 'Ordered', time: '2026-12-01T10:00:00Z' },
+        {
+          phase: 'PROpen',
+          time: '2026-12-01T10:01:00Z',
+          message: 'pull request #7 opened',
+        },
+      ],
+      ...status,
+    },
+  };
+}
+
+/** A watch that stays open until the card goes away. */
+const openWatch = (onOpen?: (o: WatchOrderOptions) => void) =>
+  jest.fn(
+    (_id: string, _token: string, o: WatchOrderOptions) =>
+      new Promise<void>(resolve => {
+        o.onOpen?.();
+        onOpen?.(o);
+        o.signal.addEventListener('abort', () => resolve());
+      }),
+  );
+
+async function render(
+  api: Partial<MachineryOrderApi>,
+  ui: JSX.Element = <OrderCards orderId="ord-1" />,
+) {
+  const full: MachineryOrderApi = {
+    listTemplates: jest.fn(),
+    getTemplate: jest.fn(),
+    listManagementClusters: jest.fn(),
+    getOrder: jest.fn(),
+    getOrderUsage: jest.fn(async () => {
+      throw toMachineryOrderError(404, { error: 'no usage text' });
+    }),
+    watchOrder: openWatch(),
+    ...api,
+  };
+  return {
+    api: full,
+    ...(await renderInTestApp(
+      <TestApiProvider
+        apis={[
+          [
+            configApiRef,
+            new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
+          ],
+          [oidcAuthApiRef, { getAccessToken: async () => TOKEN } as any],
+          [machineryOrderApiRef, full],
+        ]}
+      >
+        {ui}
+      </TestApiProvider>,
+    )),
+  };
+}
+
+describe('OrderCards', () => {
+  it('says who the order waits on, with the pull request and the timeline', async () => {
+    const pr = {
+      number: 7,
+      url: 'https://github.com/o/r/pull/7',
+      state: 'open',
+    };
+    const { api } = await render({
+      getOrder: jest.fn(async () =>
+        order('PROpen', { delivery: { pullRequest: pr } }),
+      ),
+    });
+    expect(await screen.findByText('Waiting for approval')).toBeInTheDocument();
+    expect(
+      screen.getByText(/platform team to approve and merge/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('pull request').closest('a')).toHaveAttribute(
+      'href',
+      pr.url,
+    );
+    expect(screen.getByText('#7 (open)').closest('a')).toHaveAttribute(
+      'href',
+      pr.url,
+    );
+    expect(screen.getByText('pull request #7 opened')).toBeInTheDocument();
+    expect(await screen.findByText('Updates live')).toBeInTheDocument();
+    expect(screen.queryByText('How to use')).not.toBeInTheDocument();
+    expect(api.getOrder).toHaveBeenCalledWith('ord-1', TOKEN);
+    expect(api.getOrderUsage).not.toHaveBeenCalled();
+  });
+
+  it('follows the order through the watch', async () => {
+    await render({
+      getOrder: jest.fn(async () => order('Merged')),
+      watchOrder: openWatch(o =>
+        setTimeout(
+          () =>
+            o.onEvent({
+              type: 'MODIFIED',
+              order: order('Building', {
+                live: { found: true, ready: false, statusMessage: 'Creating' },
+              }),
+            }),
+          10,
+        ),
+      ),
+    });
+    expect(await screen.findByText('Being provisioned')).toBeInTheDocument();
+    expect(screen.getByText('Not ready: Creating')).toBeInTheDocument();
+  });
+
+  it('polls when the watch cannot be opened', async () => {
+    await render({
+      getOrder: jest.fn(async () => order('Applied')),
+      watchOrder: jest.fn(async () => {
+        throw toMachineryOrderError(502, undefined);
+      }),
+    });
+    expect(
+      await screen.findByText(/refreshing every 15 seconds/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Flux on mc-a: it applies the merged order'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the failure and the next step', async () => {
+    await render({
+      getOrder: jest.fn(async () =>
+        order('Failed', { message: 'the name is taken' }),
+      ),
+    });
+    expect(await screen.findByText('the name is taken')).toBeInTheDocument();
+    expect(screen.getByText(/Contact the platform team/)).toBeInTheDocument();
+  });
+
+  it('shows "How to use" for a Ready order, with raw HTML as text', async () => {
+    const { api } = await render({
+      getOrder: jest.fn(async () =>
+        order('Ready', { usage: { renderedAt: '2026-12-01T11:00:00Z' } }),
+      ),
+      getOrderUsage: jest.fn(async () => ({
+        text: 'joined',
+        parts: [
+          {
+            kind: 'template',
+            audience: 'user',
+            title: 'Bucket',
+            text: 'Run **mc ls** <img src=x onerror="alert(1)">',
+          },
+        ],
+      })),
+    });
+    expect(await screen.findByText('How to use')).toBeInTheDocument();
+    expect(await screen.findByText('mc ls')).toBeInTheDocument();
+    expect(screen.getByText('Bucket')).toBeInTheDocument();
+    // The HTML is text, not an element.
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    expect(screen.getByText(/<img src=x/)).toBeInTheDocument();
+    expect(api.getOrderUsage).toHaveBeenCalledWith('ord-1', TOKEN);
+  });
+
+  it('shows no "How to use" for a Ready order without usage text', async () => {
+    await render({ getOrder: jest.fn(async () => order('Ready')) });
+    expect(await screen.findByText('Order status')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Ready', { selector: 'h6' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('How to use')).not.toBeInTheDocument();
+  });
+
+  it.each([403, 404])(
+    'renders nothing on an entity page for a %s',
+    async status => {
+      const entity: Entity = {
+        apiVersion: 'backstage.io/v1alpha1',
+        kind: 'Resource',
+        metadata: {
+          name: 'biff-vm-order',
+          annotations: { 'stuttgart-things.com/order-id': 'ord-1' },
+        },
+        spec: { type: 'machinery-order' },
+      };
+      const getOrder = jest.fn(async () => {
+        throw toMachineryOrderError(status, { error: 'order not found' });
+      });
+      await render(
+        { getOrder },
+        <EntityProvider entity={entity}>
+          <div data-testid="cards">
+            <EntityOrderCards />
+          </div>
+        </EntityProvider>,
+      );
+      await waitFor(() => expect(getOrder).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.getByTestId('cards')).toBeEmptyDOMElement(),
+      );
+    },
+  );
+
+  it('says so on the order page for an order the user may not see', async () => {
+    await render({
+      getOrder: jest.fn(async () => {
+        throw toMachineryOrderError(404, { error: 'order not found' });
+      }),
+    });
+    expect(
+      await screen.findByText('No order ord-1 that you may see.'),
+    ).toBeInTheDocument();
+  });
+});

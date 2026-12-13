@@ -12,14 +12,16 @@ Code: `packages/backend/src/plugins/machinery-order/`.
 | Part | What it does |
 |---|---|
 | Action `machinery-order:create` | `POST /api/v1/orders` with the token from the scaffolder secret `orderToken`, then waits for the pull request |
-| Backend plugin `orders` (`/api/orders/*`) | Read routes for the scaffolder fields, forwarding the token |
+| Backend plugin `orders` (`/api/orders/*`) | Read routes for the scaffolder fields and the order cards, forwarding the token |
+| Order cards (`/orders/:id`, entity pages) | "Order status" and "How to use" of one order ([Order cards](#order-cards-status-and-how-to-use)) |
 
 Status: the backend side, and in the app the client for `/api/orders/*`, the
 token hook and the error messages ([Frontend](#frontend-token-client-errors)),
 the template and cluster pickers ([Fields](#fields-template-and-cluster)) and
 the parameter field ([Parameters](#field-parameters)), the review step
-([Review](#review-step-effective-values)), and the generic template "Order
-from catalog" ([Template](#template-order-from-catalog)).
+([Review](#review-step-effective-values)), the generic template "Order
+from catalog" ([Template](#template-order-from-catalog)), and the order cards
+"Order status" and "How to use" ([Order cards](#order-cards-status-and-how-to-use)).
 
 ## Configuration
 
@@ -56,6 +58,8 @@ steps:
 
 output:
   links:
+    - title: Order status
+      url: ${{ steps.order.output.orderPageUrl }}
     - title: Order
       url: ${{ steps.order.output.orderUrl }}
     - title: Pull request
@@ -66,6 +70,7 @@ output:
 |---|---|
 | `orderId` | ID of the order |
 | `orderUrl` | `<uiUrl>/ui/orders/<id>`; only with `uiUrl` (`baseUrl` is internal and never shown) |
+| `orderPageUrl` | `<app.baseUrl>/orders/<id>`: the order's status page in Backstage ([Order cards](#order-cards-status-and-how-to-use)) |
 | `phase` | Phase when the action ended (`PROpen` once the PR is open) |
 | `pullRequestUrl` | The PR, once open within `waitSeconds` |
 
@@ -123,6 +128,8 @@ Backstage's own token never reaches the service.
 | `GET /api/orders/templates/:name` | `GET /api/v1/templates/{name}` (effective schema, management clusters, placement) |
 | `GET /api/orders/management-clusters` | `GET /api/v1/management-clusters` |
 | `GET /api/orders/orders/:id` | `GET /api/v1/orders/{id}` |
+| `GET /api/orders/orders/:id/usage` | `GET /api/v1/orders/{id}/usage` (404 while the order is not Ready) |
+| `GET /api/orders/orders/:id/watch` | `GET /api/v1/orders/watch`, filtered to this order (server-sent events) |
 
 Status and body of the service are passed through, so a field can show 400
 field errors, "login expired" (401) and "identity provider unavailable"
@@ -130,6 +137,12 @@ field errors, "login expired" (401) and "identity provider unavailable"
 service is not called. Service unreachable: 502 with a generic message; the
 cause is only logged in the backend. A template name or order ID that is not a
 plain name (e.g. `..`) gives 400; the service is not called.
+
+The watch passes on only the `order` events of this order (the service's
+REST watch has no order filter and streams every order the user may see) and
+its keepalives. An error of the service (401, 403, 503) comes back as JSON
+before the stream starts. The response carries `Cache-Control: no-cache,
+no-transform`, so compression does not hold events back.
 
 This is option (i) of #291: no unauthenticated proxy route and no header the
 order service would have to accept besides `Authorization`.
@@ -196,6 +209,57 @@ The two 503s are told apart by the body: Backstage's own says `the order
 service is not configured`. The service's message of a 502 or an unexpected
 error is not shown, as it may name internal hosts; it stays in
 `serviceMessage`. A name or ID of `''`, `.` or `..` is refused before the call.
+
+## Order cards: status and "How to use"
+
+Code: `packages/app/src/components/orders/` (#357, stuttgart-things#5205).
+
+**Where.** On `/orders/<id>` (the action's `orderPageUrl`; the orderer lands
+here right after ordering, before any catalog entity of the order exists),
+and on the entity pages of orders (`type: machinery-order`) and VMs that
+carry the annotation `stuttgart-things.com/order-id`. The sthings-vms
+provider copies it from the claim: the order service writes it on every XR
+it renders. Orders placed another way (create-vm) have none and show no
+cards.
+
+**Order status.** The phase in the orderer's words and who the order waits
+on (stuttgart-things#5149, Baustein B):
+
+| Phase | Shown as | Waiting on |
+|---|---|---|
+| Ordered, Placed | Order received | The order service |
+| PROpen | Waiting for approval | The platform team to merge the pull request (or the auto-merge rule), with the PR link |
+| Merged, Applied | Approved, rolling out | Flux on `<management cluster>` |
+| Building, Recovered | Being provisioned | Crossplane and its provider on `<management cluster>` |
+| Ready | Ready | Nobody |
+| Failed | Failed, with the order's message and the next step (contact the platform team, dismiss) | The platform team |
+| TeardownPROpen | Removal waiting for approval | The platform team, with the teardown PR |
+| TearingDown | Being removed | Flux and Crossplane |
+| Cancelled, Deleted, Dismissed | Cancelled, Removed, Closed | Nobody |
+
+Below: pull request and its state, management cluster, the live message
+(`status.live`), Flux revision, template, and the timeline from
+`status.history`.
+
+**How to use.** `GET /api/orders/orders/:id/usage`, the same text as the
+claims CLI and the orders UI. Shown only while the order is Ready and has a
+text; read again when the service renders it anew. The parts are shown with
+their titles; platform parts reach only platform callers (the order service
+drops them for everyone else). Markdown as CommonMark without raw HTML: HTML
+in the text is shown as text.
+
+**Visibility.** Every read carries the user's own token, so the order
+service decides: a 403 or 404 hides the cards on an entity page and says "no
+order that you may see" on `/orders/<id>`. Without a ZITADEL session the
+status card offers "Sign in with ZITADEL"; without `zitadelProjectId` there
+are no cards.
+
+**Live updates.** The card reads the order, then follows the watch (one
+stream per page, through the backend). When the stream cannot be opened three
+times in a row (a proxy that does not pass server-sent events, the service
+down), the card reads the order every 15 seconds instead and says so. The
+watch has no initial state, so the order is read once more when the stream
+opens.
 
 ## Fields: template and cluster
 

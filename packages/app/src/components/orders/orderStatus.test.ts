@@ -1,0 +1,203 @@
+import { Entity } from '@backstage/catalog-model';
+import {
+  MachineryOrder,
+  parseOrderEvents,
+} from '../../scaffolder/machineryOrder/api';
+import {
+  hasOrderId,
+  isSettled,
+  orderIdOf,
+  phaseTitle,
+  showUsage,
+  summarize,
+  usageParts,
+} from './orderStatus';
+
+function order(
+  phase: string | undefined,
+  extra: { spec?: any; status?: any } = {},
+): MachineryOrder {
+  return {
+    metadata: { name: 'ord-1' },
+    spec: { template: 'minio-bucket', ...extra.spec },
+    status: {
+      ...(phase ? { phase } : {}),
+      placement: { managementCluster: 'mc-a' },
+      ...extra.status,
+    },
+  };
+}
+
+const pr = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' };
+
+describe('summarize: who the order waits on (stuttgart-things#5149)', () => {
+  it.each([
+    [undefined, 'Order received', 'service'],
+    ['Ordered', 'Order received', 'service'],
+    ['Placed', 'Order received', 'service'],
+    ['PROpen', 'Waiting for approval', 'platform'],
+    ['Merged', 'Approved, rolling out', 'flux'],
+    ['Applied', 'Approved, rolling out', 'flux'],
+    ['Recovered', 'Restored from git, being provisioned', 'crossplane'],
+    ['Building', 'Being provisioned', 'crossplane'],
+    ['Ready', 'Ready', 'nobody'],
+    ['TeardownPROpen', 'Removal waiting for approval', 'platform'],
+    ['TearingDown', 'Being removed', 'flux'],
+    ['Failed', 'Failed', 'platform'],
+    ['Cancelled', 'Cancelled', 'nobody'],
+    ['Deleted', 'Removed', 'nobody'],
+    ['Dismissed', 'Closed', 'nobody'],
+  ])('%s: "%s", waiting on %s', (phase, title, who) => {
+    const s = summarize(order(phase));
+    expect(s.title).toBe(title);
+    expect(s.waitingOn.who).toBe(who);
+  });
+
+  it('PROpen: the platform team merges, with the pull request', () => {
+    const s = summarize(
+      order('PROpen', { status: { delivery: { pullRequest: pr } } }),
+    );
+    expect(s.waitingOn.text).toMatch(/platform team to approve and merge/);
+    expect(s.waitingOn.pullRequest).toEqual(pr);
+  });
+
+  it('PROpen with auto-merge: the rule merges once the checks pass', () => {
+    const s = summarize(
+      order('PROpen', {
+        spec: { autoMerge: { rule: 'dev-buckets' } },
+        status: { delivery: { pullRequest: pr } },
+      }),
+    );
+    expect(s.waitingOn.who).toBe('autoMerge');
+    expect(s.waitingOn.pullRequest).toEqual(pr);
+  });
+
+  it('TeardownPROpen: the teardown pull request, not the order one', () => {
+    const teardownPr = {
+      ...pr,
+      number: 9,
+      url: 'https://github.com/o/r/pull/9',
+    };
+    const s = summarize(
+      order('TeardownPROpen', {
+        spec: { autoMerge: { rule: 'only-for-the-order' } },
+        status: {
+          delivery: { pullRequest: { ...pr, state: 'merged' } },
+          teardown: { delivery: { pullRequest: teardownPr } },
+        },
+      }),
+    );
+    expect(s.waitingOn.who).toBe('platform');
+    expect(s.waitingOn.pullRequest).toEqual(teardownPr);
+  });
+
+  it('names Flux and Crossplane on the management cluster', () => {
+    expect(summarize(order('Merged')).waitingOn.text).toBe(
+      'Flux on mc-a: it applies the merged order',
+    );
+    expect(summarize(order('Building')).waitingOn.text).toMatch(
+      /Crossplane and its provider on mc-a/,
+    );
+    const unplaced = order('Merged', { status: { placement: undefined } });
+    expect(summarize(unplaced).waitingOn.text).toMatch(
+      /Flux on the management cluster/,
+    );
+  });
+
+  it('Failed: an error with the next step (contact, dismiss)', () => {
+    const s = summarize(order('Failed'));
+    expect(s.tone).toBe('error');
+    expect(s.nextStep).toMatch(/Contact the platform team/);
+    expect(s.nextStep).toMatch(/dismissed/);
+    expect(summarize(order('Building')).nextStep).toBeUndefined();
+  });
+
+  it('shows a phase it does not know as it is', () => {
+    expect(phaseTitle('Paused')).toBe('Paused');
+    expect(summarize(order('Paused')).waitingOn.who).toBe('service');
+  });
+
+  it('stops following only orders that cannot change any more', () => {
+    expect(isSettled('Cancelled')).toBe(true);
+    expect(isSettled('Dismissed')).toBe(true);
+    // Failed can still be dismissed, Ready torn down.
+    expect(isSettled('Failed')).toBe(false);
+    expect(isSettled('Ready')).toBe(false);
+  });
+});
+
+describe('showUsage: "How to use" only for a Ready order with text', () => {
+  const usage = { text: '# Use it' };
+
+  it('shows for Ready with text', () => {
+    expect(showUsage('Ready', usage)).toBe(true);
+  });
+
+  it.each(['Building', 'PROpen', 'TeardownPROpen', 'Deleted', undefined])(
+    'hides while %s',
+    phase => {
+      expect(showUsage(phase, usage)).toBe(false);
+    },
+  );
+
+  it('hides without text', () => {
+    expect(showUsage('Ready', undefined)).toBe(false);
+    expect(showUsage('Ready', { text: '  \n' })).toBe(false);
+    expect(
+      showUsage('Ready', {
+        text: '',
+        parts: [{ kind: 'template', text: ' ' }],
+      }),
+    ).toBe(false);
+  });
+
+  it('uses the parts when the service gives them, else the text', () => {
+    const parts = [
+      { kind: 'template', text: 'bucket' },
+      { kind: 'cluster', text: '' },
+      { kind: 'runtime', text: 'endpoint' },
+    ];
+    expect(usageParts({ text: 'joined', parts })).toEqual([parts[0], parts[2]]);
+    expect(usageParts({ text: 'joined' })).toEqual([
+      { kind: 'text', text: 'joined' },
+    ]);
+  });
+});
+
+describe('orderIdOf', () => {
+  const entity = (annotations: Record<string, string>): Entity => ({
+    apiVersion: 'backstage.io/v1alpha1',
+    kind: 'Resource',
+    metadata: { name: 'biff-vm-order', annotations },
+  });
+
+  it('reads stuttgart-things.com/order-id', () => {
+    const e = entity({ 'stuttgart-things.com/order-id': 'ord-0123abcd' });
+    expect(orderIdOf(e)).toBe('ord-0123abcd');
+    expect(hasOrderId(e)).toBe(true);
+  });
+
+  it('ignores a missing or malformed ID', () => {
+    expect(hasOrderId(entity({}))).toBe(false);
+    expect(
+      orderIdOf(entity({ 'stuttgart-things.com/order-id': '../x' })),
+    ).toBeUndefined();
+  });
+});
+
+describe('parseOrderEvents', () => {
+  it('reads complete order events and keeps the rest', () => {
+    const e = { type: 'MODIFIED', order: { metadata: { name: 'ord-1' } } };
+    const text = `: keepalive\n\nevent: order\ndata: ${JSON.stringify(e)}\n\nevent: order\ndata: {"ty`;
+    const { events, rest } = parseOrderEvents(text);
+    expect(events).toEqual([e]);
+    expect(rest).toBe('event: order\ndata: {"ty');
+  });
+
+  it('skips broken and foreign events', () => {
+    expect(
+      parseOrderEvents('event: order\ndata: {oops\n\nevent: x\ndata: {}\n\n')
+        .events,
+    ).toEqual([]);
+  });
+});

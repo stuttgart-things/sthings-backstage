@@ -1,0 +1,274 @@
+/**
+ * What the order cards say about an order (sthings-backstage#357,
+ * stuttgart-things#5205): the phase in the orderer's words, who the order
+ * waits on (stuttgart-things#5149, Baustein B), and when the "How to use"
+ * card shows. No React here, so the rules are tested on their own.
+ *
+ * @packageDocumentation
+ */
+import { Entity } from '@backstage/catalog-model';
+import {
+  MachineryOrder,
+  OrderPullRequest,
+  OrderUsage,
+  OrderUsagePart,
+} from '../../scaffolder/machineryOrder/api';
+
+/**
+ * The order ID on an entity. The sthings-vms provider copies it from the
+ * claim (machinery-order-service writes it on the XRs of its orders) onto the
+ * order entity (`type: machinery-order`) and the VM the claim built.
+ */
+export const ORDER_ID_ANNOTATION = 'stuttgart-things.com/order-id';
+
+/** Order IDs are Kubernetes names without dots, e.g. ord-0123abcd. */
+const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** The order ID of an entity, or undefined when it has none (or a bad one). */
+export function orderIdOf(entity: Entity): string | undefined {
+  const id = entity.metadata.annotations?.[ORDER_ID_ANNOTATION]?.trim();
+  return id && ORDER_ID.test(id) ? id : undefined;
+}
+
+/** For EntitySwitch: the entity names an order of machinery-order-service. */
+export function hasOrderId(entity: Entity): boolean {
+  return orderIdOf(entity) !== undefined;
+}
+
+/** Who has to act next. */
+export type WaitingOnWho =
+  /** The order service itself (rendering, placing, opening the PR). */
+  | 'service'
+  /** A person of the platform team: merge the PR, or look into a failure. */
+  | 'platform'
+  /** The auto-merge rule: the PR merges once its checks pass. */
+  | 'autoMerge'
+  /** Flux on the management cluster applies the merge. */
+  | 'flux'
+  /** Crossplane and its provider build the resource. */
+  | 'crossplane'
+  /** Nobody: the order is done (Ready, cancelled, removed, closed). */
+  | 'nobody';
+
+export interface WaitingOn {
+  who: WaitingOnWho;
+  /** One line for the orderer. */
+  text: string;
+  /** The pull request that waits for a merge, if any. */
+  pullRequest?: OrderPullRequest;
+}
+
+export type PhaseTone = 'progress' | 'ok' | 'error' | 'done';
+
+export interface OrderSummary {
+  /** The phase as the service names it (`Ordered` when it has none yet). */
+  phase: string;
+  /** The phase in the orderer's words. */
+  title: string;
+  tone: PhaseTone;
+  waitingOn: WaitingOn;
+  /** Failed only: what the orderer can do now. */
+  nextStep?: string;
+  /** The management cluster the order goes to, once placed. */
+  managementCluster?: string;
+}
+
+/** Phases in the orderer's words, for the headline and the timeline. */
+const TITLES: Record<string, string> = {
+  Ordered: 'Order received',
+  Placed: 'Order received',
+  PROpen: 'Waiting for approval',
+  Merged: 'Approved, rolling out',
+  Applied: 'Approved, rolling out',
+  Recovered: 'Restored from git, being provisioned',
+  Building: 'Being provisioned',
+  Ready: 'Ready',
+  TeardownPROpen: 'Removal waiting for approval',
+  TearingDown: 'Being removed',
+  Deleted: 'Removed',
+  Cancelled: 'Cancelled',
+  Failed: 'Failed',
+  Dismissed: 'Closed',
+};
+
+/** The phase in the orderer's words; an unknown phase as it is. */
+export function phaseTitle(phase: string | undefined): string {
+  if (!phase) return TITLES.Ordered;
+  return TITLES[phase] ?? phase;
+}
+
+/** The management cluster of the order, once the service placed it. */
+export function managementClusterOf(order: MachineryOrder): string | undefined {
+  return (
+    order.status?.placement?.managementCluster ||
+    order.spec?.placement?.managementCluster ||
+    undefined
+  );
+}
+
+/** A merge by a person, or by the auto-merge rule when the order asked for it. */
+function mergeWaitingOn(
+  autoMerge: boolean,
+  pullRequest: OrderPullRequest | undefined,
+  what: string,
+): WaitingOn {
+  if (autoMerge) {
+    return {
+      who: 'autoMerge',
+      text: `The auto-merge rule: the pull request ${what} merges once its checks pass`,
+      pullRequest,
+    };
+  }
+  return {
+    who: 'platform',
+    text: `The platform team to approve and merge the pull request ${what}`,
+    pullRequest,
+  };
+}
+
+const NEXT_STEP_FAILED =
+  'Contact the platform team and give them the order ID. Once nothing of the ' +
+  'order is left (no pull request, no file, no resource), it can be dismissed ' +
+  'in the order service.';
+
+/**
+ * The order as the status card shows it: phase title, who it waits on
+ * (stuttgart-things#5149, Baustein B), and for Failed the next step.
+ */
+export function summarize(order: MachineryOrder): OrderSummary {
+  const phase = order.status?.phase || 'Ordered';
+  const cluster = managementClusterOf(order);
+  const onCluster = cluster ? ` on ${cluster}` : ' on the management cluster';
+  const pr = order.status?.delivery?.pullRequest;
+  const base = {
+    phase,
+    title: phaseTitle(phase),
+    ...(cluster ? { managementCluster: cluster } : {}),
+  };
+  switch (phase) {
+    case 'Ordered':
+    case 'Placed':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: {
+          who: 'service',
+          text: 'The order service: it renders the order and opens its pull request',
+        },
+      };
+    case 'PROpen':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: mergeWaitingOn(
+          !!order.spec?.autoMerge?.rule,
+          pr,
+          'of this order',
+        ),
+      };
+    case 'Merged':
+    case 'Applied':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: {
+          who: 'flux',
+          text: `Flux${onCluster}: it applies the merged order`,
+        },
+      };
+    case 'Recovered':
+    case 'Building':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: {
+          who: 'crossplane',
+          text: `Crossplane and its provider${onCluster}: they build the resource`,
+        },
+      };
+    case 'Ready':
+      return {
+        ...base,
+        tone: 'ok',
+        waitingOn: { who: 'nobody', text: 'Nobody: the order is ready' },
+      };
+    case 'TeardownPROpen':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: mergeWaitingOn(
+          !!order.spec?.teardown?.autoMerge?.rule,
+          order.status?.teardown?.delivery?.pullRequest,
+          'that removes this order',
+        ),
+      };
+    case 'TearingDown':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: {
+          who: 'flux',
+          text: `Flux and Crossplane${onCluster}: they delete the resource`,
+        },
+      };
+    case 'Failed':
+      return {
+        ...base,
+        tone: 'error',
+        waitingOn: {
+          who: 'platform',
+          text: 'The platform team: the order failed and needs a look',
+        },
+        nextStep: NEXT_STEP_FAILED,
+      };
+    case 'Deleted':
+    case 'Cancelled':
+    case 'Dismissed':
+      return {
+        ...base,
+        tone: 'done',
+        waitingOn: { who: 'nobody', text: 'Nobody: the order is closed' },
+      };
+    default:
+      // A phase newer than this card: say what the service says.
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: { who: 'service', text: 'The order service' },
+      };
+  }
+}
+
+/**
+ * Phases after which nothing changes any more: the card stops polling.
+ * (Deleted after a teardown is final; Failed can still become Dismissed.)
+ */
+export function isSettled(phase: string | undefined): boolean {
+  return phase === 'Cancelled' || phase === 'Dismissed';
+}
+
+/** The parts the "How to use" card shows, in the service's order. */
+export function usageParts(usage: OrderUsage | undefined): OrderUsagePart[] {
+  if (!usage) return [];
+  const parts = (usage.parts ?? []).filter(p => p.text?.trim());
+  if (parts.length) return parts;
+  // A service without parts: the joined text as one part.
+  return usage.text?.trim() ? [{ kind: 'text', text: usage.text }] : [];
+}
+
+/**
+ * Whether the "How to use" card shows: only for a Ready order with text
+ * (sthings-backstage#357). The service keeps the usage only while Ready;
+ * the phase check also hides a stale answer once the order moves on.
+ */
+export function showUsage(
+  phase: string | undefined,
+  usage: OrderUsage | undefined,
+): boolean {
+  return phase === 'Ready' && usageParts(usage).length > 0;
+}
+
+/** A platform part (shown to platform callers only, labelled as such). */
+export function isPlatformPart(part: OrderUsagePart): boolean {
+  return part.audience === 'platform';
+}
