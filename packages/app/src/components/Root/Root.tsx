@@ -35,6 +35,7 @@ import StorefrontIcon from '@material-ui/icons/Storefront';
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
 import { SidebarAskAi } from '../askAi';
 import BuildIcon from '@material-ui/icons/Build';
+import ApprovalIcon from '@material-ui/icons/AssignmentTurnedIn';
 import { usePermission } from '@backstage/plugin-permission-react';
 import { devToolsAdministerPermission } from '@backstage/plugin-devtools-common';
 
@@ -78,6 +79,19 @@ const RagAiSidebarItem = () => {
 
 // Platform-only admin page (/devtools). Hidden unless the permission policy
 // grants devtools.administer, i.e. for platform-team.
+/**
+ * Approvals (#331), where ordering through the order service is set up.
+ * Who may approve what is the order service's answer: the page shows an
+ * empty list to everyone else.
+ */
+const ApprovalsSidebarItem = () => {
+  const config = useApi(configApiRef);
+  if (!config.getOptionalString('machineryOrder.zitadelProjectId')) {
+    return null;
+  }
+  return <SidebarItem icon={ApprovalIcon} to="approvals" text="Approvals" />;
+};
+
 const DevToolsSidebarItem = () => {
   const { allowed } = usePermission({
     permission: devToolsAdministerPermission,
@@ -109,6 +123,7 @@ export const Root = ({ children }: PropsWithChildren<{}>) => (
         <SidebarItem icon={ExtensionIcon} to="api-docs" text="APIs" />
         <SidebarItem icon={LibraryBooks} to="docs" text="Docs" />
         <SidebarItem icon={CreateComponentIcon} to="create" text="Create..." />
+        <ApprovalsSidebarItem />
         <SidebarItem
           icon={AnnouncementIcon}
           to="announcements"

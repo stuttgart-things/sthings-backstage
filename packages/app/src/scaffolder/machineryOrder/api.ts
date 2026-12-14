@@ -5,14 +5,20 @@
  *   GET /api/orders/templates            the catalog the user may order from
  *   GET /api/orders/templates/:name      one template, effective schema
  *   GET /api/orders/management-clusters  clusters and their rules
+ *   GET /api/orders/orders               orders (?approvable=true, #329)
+ *   GET /api/orders/orders/watch         their changes (server-sent events)
  *   GET /api/orders/orders/:id           one order
  *   GET /api/orders/orders/:id/usage     its usage text ("How to use")
  *   GET /api/orders/orders/:id/watch     its changes (server-sent events)
+ *   POST /api/orders/orders/:id/approve  approve it (#329, #331)
+ *   POST /api/orders/orders/:id/reject   reject it
  *
  * `fetchApi` sends the Backstage token in Authorization; the user's
  * ZITADEL access token goes in `X-Order-Token` and is passed per call, so
  * the client holds no token itself. Orders are placed by the scaffolder
- * action `machinery-order:create`, not through this client.
+ * action `machinery-order:create`, not through this client. Approve and
+ * reject only pass the decision on: the order service decides whether the
+ * user may (403) and whether the order still can be (409).
  *
  * Every failure is a {@link MachineryOrderError} (errors.ts).
  *
@@ -64,6 +70,50 @@ export interface OrderPullRequest {
   state?: string;
 }
 
+/** One rendered file of an order (`spec.rendered.files`). */
+export interface OrderRenderedFile {
+  path: string;
+  content: string;
+}
+
+/** `spec.decision`: who approved or rejected the order, and why. */
+export interface OrderDecision {
+  /** Approved or Rejected */
+  decision: string;
+  by: string;
+  /** RFC 3339 */
+  at: string;
+  rule?: string;
+  comment?: string;
+}
+
+/** `GET /api/orders/orders`. */
+export interface MachineryOrderList {
+  items: MachineryOrder[];
+}
+
+/** Filters of {@link MachineryOrderApi.listOrders}. */
+export interface OrderListQuery {
+  /** Only orders the user may approve now. */
+  approvable?: boolean;
+  /** Only the user's own orders. */
+  mine?: boolean;
+}
+
+/** Body of an approve. */
+export interface ApproveInput {
+  comment?: string;
+  /** The order as the user saw it; the service answers 409 if it moved. */
+  resourceVersion?: string;
+}
+
+/** Body of a reject. */
+export interface RejectInput {
+  /** Required: the orderer reads it. */
+  reason: string;
+  resourceVersion?: string;
+}
+
 /** One entry of `status.history`. */
 export interface OrderPhaseTransition {
   phase: string;
@@ -77,10 +127,30 @@ export interface OrderPhaseTransition {
  * order cards read; the service's `api/v1alpha1` Order.
  */
 export interface MachineryOrder {
-  metadata: { name: string; [key: string]: unknown };
+  metadata: {
+    name: string;
+    /** Sent with approve/reject: a 409 when the order changed since. */
+    resourceVersion?: string;
+    /** RFC 3339 */
+    creationTimestamp?: string;
+    [key: string]: unknown;
+  };
   spec?: {
     template?: string;
+    /** The parameters as the orderer sent them. */
+    parameters?: Record<string, unknown>;
+    /** Backstage user ref of the orderer, e.g. user:default/dev. */
+    requestedBy?: string;
+    /** Why the orderer needs it. */
+    reason?: string;
     placement?: { managementCluster?: string };
+    /** What the intake rendered; files only in a single read, not in a watch. */
+    rendered?: {
+      files?: OrderRenderedFile[];
+      effectiveParameters?: Record<string, unknown>;
+    };
+    /** The approval decision (ADR 0007). */
+    decision?: OrderDecision;
     autoMerge?: { rule?: string };
     teardown?: { autoMerge?: { rule?: string } };
     [key: string]: unknown;
@@ -161,6 +231,28 @@ export interface MachineryOrderApi {
     token: string,
     options: WatchOrderOptions,
   ): Promise<void>;
+  /** The orders the user may see, filtered. */
+  listOrders(
+    token: string,
+    query?: OrderListQuery,
+  ): Promise<MachineryOrderList>;
+  /**
+   * Follows the changes of every order the user may see, like
+   * {@link MachineryOrderApi.watchOrder}.
+   */
+  watchOrders(token: string, options: WatchOrderOptions): Promise<void>;
+  /** Approves the order: the service merges its pull request once green. */
+  approveOrder(
+    id: string,
+    token: string,
+    input: ApproveInput,
+  ): Promise<MachineryOrder>;
+  /** Rejects the order: the service closes its pull request. */
+  rejectOrder(
+    id: string,
+    token: string,
+    input: RejectInput,
+  ): Promise<MachineryOrder>;
 }
 
 export const machineryOrderApiRef = createApiRef<MachineryOrderApi>({
@@ -211,8 +303,54 @@ export class MachineryOrderClient implements MachineryOrderApi {
     token: string,
     options: WatchOrderOptions,
   ): Promise<void> {
+    return this.stream(
+      `/orders/${segment(id, 'order ID')}/watch`,
+      token,
+      options,
+    );
+  }
+
+  async listOrders(
+    token: string,
+    query: OrderListQuery = {},
+  ): Promise<MachineryOrderList> {
+    const q = new URLSearchParams();
+    if (query.approvable) q.set('approvable', 'true');
+    if (query.mine) q.set('mine', 'true');
+    const s = q.toString();
+    return this.get(`/orders${s ? `?${s}` : ''}`, token);
+  }
+
+  watchOrders(token: string, options: WatchOrderOptions): Promise<void> {
+    return this.stream('/orders/watch', token, options);
+  }
+
+  async approveOrder(
+    id: string,
+    token: string,
+    input: ApproveInput,
+  ): Promise<MachineryOrder> {
+    return this.send(
+      `/orders/${segment(id, 'order ID')}/approve`,
+      token,
+      input,
+    );
+  }
+
+  async rejectOrder(
+    id: string,
+    token: string,
+    input: RejectInput,
+  ): Promise<MachineryOrder> {
+    return this.send(`/orders/${segment(id, 'order ID')}/reject`, token, input);
+  }
+
+  private async stream(
+    path: string,
+    token: string,
+    options: WatchOrderOptions,
+  ): Promise<void> {
     if (!token) throw toMachineryOrderError(401, undefined);
-    const path = `/orders/${segment(id, 'order ID')}/watch`;
     const base = await this.discoveryApi.getBaseUrl(ORDERS_PLUGIN_ID);
     let res: Response;
     try {
@@ -249,7 +387,20 @@ export class MachineryOrderClient implements MachineryOrderApi {
     }
   }
 
-  private async get<T>(path: string, token: string): Promise<T> {
+  private get<T>(path: string, token: string): Promise<T> {
+    return this.request(path, token);
+  }
+
+  private send<T>(path: string, token: string, body: unknown): Promise<T> {
+    return this.request(path, token, body);
+  }
+
+  /** GET path, or POST body to it; the JSON answer or a MachineryOrderError. */
+  private async request<T>(
+    path: string,
+    token: string,
+    body?: unknown,
+  ): Promise<T> {
     if (!token) {
       // The router would answer 401 without calling the service.
       throw toMachineryOrderError(401, undefined);
@@ -258,26 +409,33 @@ export class MachineryOrderClient implements MachineryOrderApi {
     let res: Response;
     try {
       res = await this.fetchApi.fetch(`${base}${path}`, {
-        headers: { Accept: 'application/json', [ORDER_TOKEN_HEADER]: token },
+        ...(body !== undefined
+          ? { method: 'POST', body: JSON.stringify(body) }
+          : {}),
+        headers: {
+          Accept: 'application/json',
+          [ORDER_TOKEN_HEADER]: token,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
       });
     } catch (e) {
       throw networkError(e);
     }
     const text = await res.text().catch(() => '');
-    let body: unknown = undefined;
+    let answer: unknown = undefined;
     if (text) {
       try {
-        body = JSON.parse(text);
+        answer = JSON.parse(text);
       } catch {
-        body = undefined;
+        answer = undefined;
       }
     }
-    if (!res.ok) throw toMachineryOrderError(res.status, body);
-    if (body === undefined || body === null || typeof body !== 'object') {
+    if (!res.ok) throw toMachineryOrderError(res.status, answer);
+    if (answer === undefined || answer === null || typeof answer !== 'object') {
       // A 2xx that is not JSON (204, an HTML page of a proxy in between).
       throw unexpectedAnswer(res.status);
     }
-    return body as T;
+    return answer as T;
   }
 }
 

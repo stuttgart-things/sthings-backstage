@@ -63,6 +63,10 @@ async function render(
       throw toMachineryOrderError(404, { error: 'no usage text' });
     }),
     watchOrder: openWatch(),
+    listOrders: jest.fn(),
+    watchOrders: jest.fn(),
+    approveOrder: jest.fn(),
+    rejectOrder: jest.fn(),
     ...api,
   };
   return {

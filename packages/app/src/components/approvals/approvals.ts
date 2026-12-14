@@ -1,0 +1,73 @@
+/**
+ * Pure helpers of the approvals view (sthings-backstage#331): what the
+ * detail shows of an order, and the checks of the decision dialog. The
+ * order service decides who may approve; these only shape its answers.
+ *
+ * @packageDocumentation
+ */
+import { MachineryOrder } from '../../scaffolder/machineryOrder/api';
+
+/** The service's limit for a comment or reason (ADR 0007). */
+export const MAX_DECISION_TEXT = 500;
+
+/** `user:default/jane` -> `jane`; other refs stay as they are. */
+export function shortRef(ref: string | undefined): string {
+  if (!ref) return '';
+  const m = /^user:[^/]+\/(.+)$/.exec(ref);
+  return m ? m[1] : ref;
+}
+
+/** A parameter value as one line of text. */
+export function paramText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  return JSON.stringify(value);
+}
+
+/**
+ * The order's parameters as rows: the ones it was rendered with
+ * (defaults included) when the service has them, else the ones the
+ * orderer sent. Sorted by name.
+ */
+export function parameterRows(
+  order: MachineryOrder,
+): Array<{ name: string; value: string }> {
+  const params =
+    order.spec?.rendered?.effectiveParameters ?? order.spec?.parameters ?? {};
+  return Object.keys(params)
+    .sort()
+    .map(name => ({ name, value: paramText(params[name]) }));
+}
+
+/** The management cluster the order goes to. */
+export function clusterOf(order: MachineryOrder): string {
+  return (
+    order.status?.placement?.managementCluster ??
+    order.spec?.placement?.managementCluster ??
+    ''
+  );
+}
+
+/**
+ * Why the decision dialog cannot be sent yet, or undefined: a reject needs
+ * a reason, both at most {@link MAX_DECISION_TEXT} characters.
+ */
+export function decisionProblem(
+  kind: 'approve' | 'reject',
+  text: string,
+): string | undefined {
+  const t = text.trim();
+  if (kind === 'reject' && !t)
+    return 'A reason is required: the orderer reads it.';
+  if (t.length > MAX_DECISION_TEXT) {
+    return `At most ${MAX_DECISION_TEXT} characters.`;
+  }
+  return undefined;
+}
+
+/** Newest first, like the service's list. */
+export function byCreation(a: MachineryOrder, b: MachineryOrder): number {
+  return (b.metadata.creationTimestamp ?? '').localeCompare(
+    a.metadata.creationTimestamp ?? '',
+  );
+}

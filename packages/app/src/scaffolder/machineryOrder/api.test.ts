@@ -50,6 +50,62 @@ describe('MachineryOrderClient', () => {
     );
   });
 
+  it('lists the approvable orders', async () => {
+    const list = { items: [{ metadata: { name: 'ord-1' } }] };
+    const { fetch, client: c } = client(answer(200, list));
+    await expect(c.listOrders('tok', { approvable: true })).resolves.toEqual(
+      list,
+    );
+    expect(fetch.mock.calls[0][0]).toBe(
+      'http://backstage/api/orders/orders?approvable=true',
+    );
+  });
+
+  it('approves and rejects with a JSON body and the token', async () => {
+    const o = { metadata: { name: 'ord-1' } };
+    const { fetch, client: c } = client(answer(202, o));
+    await expect(
+      c.approveOrder('ord-1', 'tok', { comment: 'ok', resourceVersion: '3' }),
+    ).resolves.toEqual(o);
+    await c.rejectOrder('ord-1', 'tok', { reason: 'no' });
+    expect(fetch.mock.calls[0]).toEqual([
+      'http://backstage/api/orders/orders/ord-1/approve',
+      {
+        method: 'POST',
+        body: JSON.stringify({ comment: 'ok', resourceVersion: '3' }),
+        headers: {
+          Accept: 'application/json',
+          [ORDER_TOKEN_HEADER]: 'tok',
+          'Content-Type': 'application/json',
+        },
+      },
+    ]);
+    expect(fetch.mock.calls[1][0]).toBe(
+      'http://backstage/api/orders/orders/ord-1/reject',
+    );
+    expect(fetch.mock.calls[1][1]?.body).toBe(JSON.stringify({ reason: 'no' }));
+  });
+
+  it("shows the service's 403 and 409 on a decision", async () => {
+    const own = client(
+      answer(403, { error: 'you may not approve your own order' }),
+    );
+    await expect(own.client.approveOrder('ord-1', 'tok', {})).rejects.toThrow(
+      'You may not approve your own order.',
+    );
+    const moved = client(
+      answer(409, {
+        error: 'the order was approved by user:default/b already',
+      }),
+    );
+    await expect(
+      moved.client.approveOrder('ord-1', 'tok', {}),
+    ).rejects.toMatchObject({
+      kind: 'conflict',
+      message: 'The order was approved by user:default/b already.',
+    });
+  });
+
   it('reads one template, the name encoded', async () => {
     const { fetch, client: c } = client(answer(200, template));
     await expect(c.getTemplate('a/b', 'tok')).resolves.toEqual(template);

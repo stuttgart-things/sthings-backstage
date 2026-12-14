@@ -4,7 +4,7 @@ import { AddressInfo } from 'node:net';
 import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { createMachineryOrderAction } from './action';
 import { errorMessage, OrderServiceClient } from './client';
-import { createOrdersRouter } from './router';
+import { createOrdersRouter, decisionBody, listQuery } from './router';
 import { filterBlock, splitBlocks } from './sse';
 
 const TOKEN = 'zitadel-access-token-of-the-user';
@@ -317,6 +317,186 @@ describe('createOrdersRouter', () => {
   });
 });
 
+describe('approvals (#329)', () => {
+  async function serve(client?: OrderServiceClient) {
+    const app = express();
+    app.use(
+      createOrdersRouter({
+        client,
+        logger: logger as any,
+        requireUser: async () => ({}),
+      }),
+    );
+    const server = app.listen(0);
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      close: () => {
+        server.closeAllConnections();
+        server.close();
+      },
+    };
+  }
+
+  const post = (url: string, body: unknown, token = TOKEN) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'X-Order-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('passes the known list filters on and drops the rest', () => {
+    expect(listQuery({ approvable: 'true' })).toBe('?approvable=true');
+    expect(listQuery({ mine: 'true', phase: 'PROpen', foo: 'x' })).toBe(
+      '?mine=true&phase=PROpen',
+    );
+    expect(listQuery({})).toBe('');
+    expect(listQuery({ phase: 'a&b' })).toBeUndefined();
+    expect(listQuery({ phase: ['a', 'b'] as any })).toBeUndefined();
+  });
+
+  it('builds the decision body without `by`', () => {
+    expect(
+      decisionBody(
+        { comment: '  ok  ', resourceVersion: '42', by: 'someone' },
+        'comment',
+      ),
+    ).toEqual({ body: { comment: 'ok', resourceVersion: '42' } });
+    expect(decisionBody(undefined, 'comment')).toEqual({ body: {} });
+    expect(decisionBody({ reason: ' ' }, 'reason')).toEqual({
+      error: 'reason is required',
+    });
+    expect(decisionBody({ reason: 5 }, 'reason')).toEqual({
+      error: 'reason must be a string',
+    });
+    expect(decisionBody({ comment: 'x'.repeat(501) }, 'comment')).toEqual({
+      error: 'comment: at most 500 characters',
+    });
+  });
+
+  it('lists the approvable orders with the order token', async () => {
+    const svc = await fakeOrderService({
+      'GET /api/v1/orders?approvable=true': {
+        status: 200,
+        body: { items: [order('PROpen')] },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const res = await fetch(`${s.url}/orders?approvable=true&x=1`, {
+        headers: { 'X-Order-Token': TOKEN },
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).items).toHaveLength(1);
+      expect(svc.seen).toEqual([
+        expect.objectContaining({
+          path: '/api/v1/orders?approvable=true',
+          authorization: `Bearer ${TOKEN}`,
+        }),
+      ]);
+      const bad = await fetch(`${s.url}/orders?phase=a%26b`, {
+        headers: { 'X-Order-Token': TOKEN },
+      });
+      expect(bad.status).toBe(400);
+      expect(svc.seen).toHaveLength(1);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('approves and rejects with the order token and passes 403/409 through', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders/ord-1/approve': {
+        status: 202,
+        body: order('PROpen'),
+      },
+      'POST /api/v1/orders/ord-2/approve': {
+        status: 403,
+        body: { error: 'you may not approve your own order' },
+      },
+      'POST /api/v1/orders/ord-1/reject': {
+        status: 409,
+        body: { error: 'the order has changed, reload it' },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const ok = await post(`${s.url}/orders/ord-1/approve`, {
+        comment: 'looks good',
+        resourceVersion: '7',
+        by: 'mallory',
+      });
+      expect(ok.status).toBe(202);
+
+      const own = await post(`${s.url}/orders/ord-2/approve`, {});
+      expect(own.status).toBe(403);
+      expect(await own.json()).toEqual({
+        error: 'you may not approve your own order',
+      });
+
+      const moved = await post(`${s.url}/orders/ord-1/reject`, {
+        reason: 'wrong cluster',
+        resourceVersion: '6',
+      });
+      expect(moved.status).toBe(409);
+      expect((await moved.json()).error).toMatch(/changed/);
+
+      expect(svc.seen).toEqual([
+        {
+          method: 'POST',
+          path: '/api/v1/orders/ord-1/approve',
+          authorization: `Bearer ${TOKEN}`,
+          body: { comment: 'looks good', resourceVersion: '7' },
+        },
+        {
+          method: 'POST',
+          path: '/api/v1/orders/ord-2/approve',
+          authorization: `Bearer ${TOKEN}`,
+          body: {},
+        },
+        {
+          method: 'POST',
+          path: '/api/v1/orders/ord-1/reject',
+          authorization: `Bearer ${TOKEN}`,
+          body: { reason: 'wrong cluster', resourceVersion: '6' },
+        },
+      ]);
+      // The token never reaches the log.
+      for (const fn of [logger.info, logger.warn, logger.error]) {
+        for (const call of fn.mock.calls) {
+          expect(JSON.stringify(call)).not.toContain(TOKEN);
+        }
+      }
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('refuses a reject without reason, an invalid id and a missing token without calling the service', async () => {
+    const svc = await fakeOrderService({});
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const noReason = await post(`${s.url}/orders/ord-1/reject`, {
+        reason: '  ',
+      });
+      expect(noReason.status).toBe(400);
+      expect(await noReason.json()).toEqual({ error: 'reason is required' });
+      expect((await post(`${s.url}/orders/ord.1/approve`, {})).status).toBe(
+        400,
+      );
+      expect((await post(`${s.url}/orders/ord-1/approve`, {}, '')).status).toBe(
+        401,
+      );
+      expect(svc.seen).toHaveLength(0);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+});
+
 describe('order watch', () => {
   const event = (name: string, phase: string, type = 'MODIFIED') =>
     `event: order\ndata: ${JSON.stringify({
@@ -442,6 +622,32 @@ describe('order watch', () => {
       });
       expect(res.status).toBe(403);
       expect(await res.json()).toEqual({ error: 'forbidden' });
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('streams every visible order for the list watch', async () => {
+    const a = event('ord-1', 'PROpen', 'ADDED');
+    const b = event('ord-2', 'Merged');
+    const svc = await fakeWatch(200, [': watching orders\n\n', a, b]);
+    const s = await serveRouter(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const res = await fetch(`${s.url}/orders/watch?mine=true&evil=1`, {
+        headers: { 'X-Order-Token': TOKEN },
+      });
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).toContain(a);
+      expect(text).toContain(b);
+      expect(svc.seen).toEqual([
+        {
+          method: 'GET',
+          path: '/api/v1/orders/watch?mine=true',
+          authorization: `Bearer ${TOKEN}`,
+        },
+      ]);
     } finally {
       s.close();
       svc.close();

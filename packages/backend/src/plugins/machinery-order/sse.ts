@@ -22,9 +22,10 @@ export function splitBlocks(buffer: string): {
 
 /**
  * What to send to the browser for one upstream block, or undefined to drop
- * it: comments pass as a keepalive, `order` events only for order `id`.
+ * it: comments pass as a keepalive, `order` events only for order `id`
+ * (every order's without `id`, for the approvals list).
  */
-export function filterBlock(block: string, id: string): string | undefined {
+export function filterBlock(block: string, id?: string): string | undefined {
   const lines = block.split('\n');
   if (lines.every(l => l.startsWith(':'))) return ': keepalive\n\n';
   let event = 'message';
@@ -45,6 +46,9 @@ export function filterBlock(block: string, id: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (parsed?.order?.metadata?.name !== id) return undefined;
+  const name = parsed?.order?.metadata?.name;
+  if (typeof name !== 'string' || (id !== undefined && name !== id)) {
+    return undefined;
+  }
   return `event: order\ndata: ${JSON.stringify(parsed)}\n\n`;
 }
