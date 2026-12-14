@@ -1,3 +1,10 @@
+# [1.60.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.59.1...v1.60.0) (2026-12-14)
+
+
+### Features
+
+* **approval:** approve/reject orders in Backstage ([#329](https://github.com/stuttgart-things/sthings-backstage/issues/329), [#331](https://github.com/stuttgart-things/sthings-backstage/issues/331)) ([#371](https://github.com/stuttgart-things/sthings-backstage/issues/371)) ([1e54eae](https://github.com/stuttgart-things/sthings-backstage/commit/1e54eaea998090b3802aec178287dcf2392226ec))
+
 ## [1.59.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.59.0...v1.59.1) (2026-12-14)
 
 
