@@ -12,7 +12,7 @@ import {
   Typography,
 } from '@material-ui/core';
 import { ChangeEvent, useEffect, useState } from 'react';
-import { useApi, configApiRef, identityApiRef } from '@backstage/core-plugin-api';
+import { useApi, configApiRef, fetchApiRef, identityApiRef } from '@backstage/core-plugin-api';
 
 const SOURCE_PATH = 'stuttgart-things.com/source-path';
 const MANAGEMENT_CLUSTER = 'stuttgart-things.com/management-cluster';
@@ -170,6 +170,8 @@ export const MachineryClaimPickerExtension = ({
 }: FieldExtensionComponentProps<PickedClaim | string>) => {
   const config = useApi(configApiRef);
   const identityApi = useApi(identityApiRef);
+  // fetchApi sends the user's Backstage token: the proxy requires it (#369).
+  const fetchApi = useApi(fetchApiRef);
   const asObject = schema.type === 'object';
   const options = (uiSchema?.['ui:options'] ?? {}) as PickerOptions;
   const [items, setItems] = useState<MachineryResource[]>([]);
@@ -188,7 +190,7 @@ export const MachineryClaimPickerExtension = ({
         if (kinds.length > 0) {
           params.set('kind', kinds.join(','));
         }
-        const loaded = await loadClaims(url => fetch(url), backendUrl, proxyPaths, params.toString());
+        const loaded = await loadClaims(url => fetchApi.fetch(url), backendUrl, proxyPaths, params.toString());
         setFailed(loaded.failed);
         const excluded = new Set(asList(options.excludeKinds));
         let offered = loaded.items.filter(r => !excluded.has(r.kind));

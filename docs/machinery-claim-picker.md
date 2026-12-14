@@ -24,6 +24,13 @@ proxy:
         '^/api/proxy/machinery': ''
 ```
 
+The field calls the proxy with Backstage's `fetchApi`, so every request
+carries the signed-in user's token. Leave `credentials` at its default
+(`require`): the proxy then answers 401 without a Backstage token. Do not set
+`credentials: 'dangerously-allow-unauthenticated'` (#369). Images before the
+`fetchApi` change send no token, so remove the setting from a deployment only
+together with or after the image upgrade.
+
 ### Several machinery instances
 
 Each lab has its own factory (LabDA `machinery`, LabUL `machinery-labul`), and
