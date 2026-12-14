@@ -1,3 +1,10 @@
+## [1.59.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.59.0...v1.59.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **security:** require a Backstage token on the /machinery proxy ([#369](https://github.com/stuttgart-things/sthings-backstage/issues/369)) ([#370](https://github.com/stuttgart-things/sthings-backstage/issues/370)) ([74ea1b1](https://github.com/stuttgart-things/sthings-backstage/commit/74ea1b14cf68647ac930e4f1722f388f9700fda6))
+
 # [1.59.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.58.0...v1.59.0) (2026-12-13)
 
 
