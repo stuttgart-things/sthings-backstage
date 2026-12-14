@@ -12,6 +12,9 @@
  *   401 `no order token: ...`   no X-Order-Token sent
  *   400 `invalid name` / `invalid id`   a name that is not a plain name
  *
+ * A 409 (approve/reject of an order that moved on) keeps the service's
+ * message: it says what happened (approved by someone else, changed).
+ *
  * The order service answers 503 only when the identity provider (the
  * token issuer) cannot be reached, 501 when its template catalog is not
  * configured, 502 when its own upstream fails. Its errors are JSON with a
@@ -38,6 +41,8 @@ export type MachineryOrderErrorKind =
   | 'forbidden'
   /** 404 */
   | 'notFound'
+  /** 409: the order moved on (changed, decided, no longer PROpen). Reload. */
+  | 'conflict'
   /** 400; per-parameter messages in `fields`. */
   | 'invalid'
   /** Anything else, including a 2xx that is not JSON. */
@@ -58,6 +63,7 @@ export const MESSAGES = {
   unreachable: 'The order service is not reachable. Try again later.',
   forbidden: 'You are not allowed to do this.',
   notFound: 'Not found.',
+  conflict: 'The order has changed in the meantime. Reload it and try again.',
   invalid: 'Some values are invalid.',
   unexpectedAnswer: 'Unexpected answer from the order service.',
 } as const;
@@ -164,6 +170,13 @@ export function toMachineryOrderError(
       return new MachineryOrderError(
         serviceMessage ? sentence(serviceMessage) : MESSAGES.notFound,
         { ...opts, kind: 'notFound' },
+      );
+    case 409:
+      // The service's 409s say what happened to the order (approved by
+      // someone else, no longer PROpen, changed): shown as they are.
+      return new MachineryOrderError(
+        serviceMessage ? sentence(serviceMessage) : MESSAGES.conflict,
+        { ...opts, kind: 'conflict' },
       );
     case 501:
       return new MachineryOrderError(MESSAGES.catalogNotConfigured, {

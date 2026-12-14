@@ -26,14 +26,77 @@ const TEMPLATE_NAME = /^[a-z0-9][a-z0-9.-]{0,252}$/;
 const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /**
+ * Query parameters of the service's order list and watch that are passed
+ * on (sthings-backstage#329); any other is dropped. Values are phases,
+ * cluster names or `true`.
+ */
+const LIST_QUERY = ['approvable', 'mine', 'phase', 'cluster', 'all'] as const;
+const QUERY_VALUE = /^[A-Za-z0-9-]{1,63}$/;
+
+/** The service's limit for a comment or reason (internal/api/approval.go). */
+export const MAX_DECISION_TEXT = 500;
+
+/**
+ * The list query for the service: the known parameters with a plain value,
+ * or undefined (400) when one has another value.
+ */
+export function listQuery(query: express.Request['query']): string | undefined {
+  const out = new URLSearchParams();
+  for (const key of LIST_QUERY) {
+    const v = query[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || !QUERY_VALUE.test(v)) return undefined;
+    out.set(key, v);
+  }
+  const s = out.toString();
+  return s ? `?${s}` : '';
+}
+
+/**
+ * The body of an approve or reject for the service: only the text
+ * (`comment` or `reason`) and `resourceVersion`, never `by` (the service
+ * takes the decider from the token). A string, or why not (400).
+ */
+export function decisionBody(
+  body: unknown,
+  text: 'comment' | 'reason',
+): { body: Record<string, string> } | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const out: Record<string, string> = {};
+  for (const key of [text, 'resourceVersion']) {
+    const v = b[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'string') return { error: `${key} must be a string` };
+    out[key] = key === text ? v.trim() : v;
+  }
+  if (text === 'reason' && !out.reason) return { error: 'reason is required' };
+  if ((out[text] ?? '').length > MAX_DECISION_TEXT) {
+    return { error: `${text}: at most ${MAX_DECISION_TEXT} characters` };
+  }
+  return { body: out };
+}
+
+/**
  * Read routes of the order service for the scaffolder fields (#291, option i):
  *
  *   GET /templates            the catalog the caller may order from
  *   GET /templates/:name      one template with its effective schema
  *   GET /management-clusters  clusters and their rules
- *   GET /orders/:id           one order (status, pull request)
+ *   GET /orders               orders the caller may see (?approvable=true:
+ *                             the ones they may approve now, #329)
+ *   GET /orders/watch         changes of those orders as server-sent events
+ *   GET /orders/:id           one order (status, pull request, rendered files)
  *   GET /orders/:id/usage     its usage text ("How to use", only while Ready)
  *   GET /orders/:id/watch     its changes as server-sent events (below)
+ *   POST /orders/:id/approve  approve its pull request ({comment?, resourceVersion?})
+ *   POST /orders/:id/reject   reject it ({reason, resourceVersion?})
+ *
+ * Backstage decides nothing itself: who may approve, and whether the order
+ * still can be, is the order service's answer (403, 409), passed through
+ * with its message (sthings-backstage#328, machinery-order-service ADR 0007).
  *
  * The caller must be a signed-in Backstage user and send their ZITADEL token
  * in X-Order-Token; it is forwarded as Authorization: Bearer and never
@@ -114,6 +177,29 @@ export function createOrdersRouter(
     '/management-clusters',
     forward(() => '/api/v1/management-clusters'),
   );
+  router.get('/orders', async (req, res) => {
+    await requireUser(req);
+    const query = listQuery(req.query);
+    if (query === undefined) {
+      error(res, 400, 'invalid query');
+      return;
+    }
+    await forward(() => `/api/v1/orders${query}`)(req, res);
+  });
+
+  // Before /orders/:id, which would take `watch` as an order ID.
+  router.get('/orders/watch', async (req, res) => {
+    await requireUser(req);
+    const query = listQuery(req.query);
+    if (query === undefined) {
+      error(res, 400, 'invalid query');
+      return;
+    }
+    const ok = await prepare(req, res);
+    if (!ok) return;
+    await watch(req, res, ok, `/api/v1/orders/watch${query}`);
+  });
+
   router.get(
     '/orders/:id',
     forward(req => `/api/v1/orders/${encodeURIComponent(req.params.id)}`, {
@@ -130,6 +216,34 @@ export function createOrdersRouter(
     ),
   );
 
+  const decide =
+    (verb: 'approve' | 'reject', text: 'comment' | 'reason') =>
+    async (req: express.Request, res: express.Response) => {
+      const ok = await prepare(req, res, { name: 'id', pattern: ORDER_ID });
+      if (!ok) return;
+      const body = decisionBody(req.body, text);
+      if ('error' in body) {
+        error(res, 400, body.error);
+        return;
+      }
+      const path = `/api/v1/orders/${encodeURIComponent(req.params.id)}/${verb}`;
+      try {
+        const r = await ok.client.call(path, ok.token, {
+          method: 'POST',
+          body: body.body,
+        });
+        res.status(r.status).json(r.body ?? {});
+      } catch (e) {
+        logger.warn(`order service ${req.path}: ${(e as Error).message}`);
+        error(res, 502, 'the order service is not reachable');
+      }
+    };
+
+  // A decision is a few hundred characters; 16 KB leaves room for JSON.
+  const json = express.json({ limit: '16kb' });
+  router.post('/orders/:id/approve', json, decide('approve', 'comment'));
+  router.post('/orders/:id/reject', json, decide('reject', 'reason'));
+
   /**
    * The order's changes as server-sent events: `event: order` with the
    * service's `{"type": ADDED|MODIFIED|DELETED, "order": {...}}` (the order
@@ -142,17 +256,28 @@ export function createOrdersRouter(
   router.get('/orders/:id/watch', async (req, res) => {
     const ok = await prepare(req, res, { name: 'id', pattern: ORDER_ID });
     if (!ok) return;
-    const id = req.params.id;
+    await watch(req, res, ok, '/api/v1/orders/watch', req.params.id);
+  });
+
+  return router;
+
+  /**
+   * Streams the service's watch at path to the browser, only order `id`'s
+   * events when given. Hoisted: the routes above call it.
+   */
+  async function watch(
+    req: express.Request,
+    res: express.Response,
+    ok: { client: OrderServiceClient; token: string },
+    path: string,
+    id?: string,
+  ) {
     const abort = new AbortController();
     // 'close' of the response: the browser went away (or we ended it).
     res.on('close', () => abort.abort());
     let upstream: Response;
     try {
-      upstream = await ok.client.stream(
-        '/api/v1/orders/watch',
-        ok.token,
-        abort.signal,
-      );
+      upstream = await ok.client.stream(path, ok.token, abort.signal);
     } catch (e) {
       if (abort.signal.aborted) return;
       logger.warn(`order service ${req.path}: ${(e as Error).message}`);
@@ -180,7 +305,7 @@ export function createOrdersRouter(
       res.write(chunk);
       (res as unknown as { flush?: () => void }).flush?.();
     };
-    send(': watching order\n\n');
+    send(id ? ': watching order\n\n' : ': watching orders\n\n');
     const decoder = new TextDecoder();
     let buffer = '';
     try {
@@ -199,7 +324,5 @@ export function createOrdersRouter(
       }
     }
     res.end();
-  });
-
-  return router;
+  }
 }

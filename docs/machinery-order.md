@@ -130,6 +130,10 @@ Backstage's own token never reaches the service.
 | `GET /api/orders/orders/:id` | `GET /api/v1/orders/{id}` |
 | `GET /api/orders/orders/:id/usage` | `GET /api/v1/orders/{id}/usage` (404 while the order is not Ready) |
 | `GET /api/orders/orders/:id/watch` | `GET /api/v1/orders/watch`, filtered to this order (server-sent events) |
+| `GET /api/orders/orders` | `GET /api/v1/orders`; passes on `approvable`, `mine`, `phase`, `cluster`, `all` (#329) |
+| `GET /api/orders/orders/watch` | `GET /api/v1/orders/watch` with the same filters, every visible order (server-sent events) |
+| `POST /api/orders/orders/:id/approve` | `POST /api/v1/orders/{id}/approve`, body `{comment?, resourceVersion?}` |
+| `POST /api/orders/orders/:id/reject` | `POST /api/v1/orders/{id}/reject`, body `{reason, resourceVersion?}` (reason required) |
 
 Status and body of the service are passed through, so a field can show 400
 field errors, "login expired" (401) and "identity provider unavailable"
@@ -143,6 +147,13 @@ REST watch has no order filter and streams every order the user may see) and
 its keepalives. An error of the service (401, 403, 503) comes back as JSON
 before the stream starts. The response carries `Cache-Control: no-cache,
 no-transform`, so compression does not hold events back.
+
+Approve and reject (#329) pass on only the text and `resourceVersion`;
+`by` is never sent, the service takes the decider from the token. A reject
+without reason, a text over 500 characters or a list filter with another
+value is refused with 400 before the service is called. The service's 403
+(own order, no approval rule) and 409 (approved by someone else, no longer
+`PROpen`, changed since `resourceVersion`) come back unchanged.
 
 This is option (i) of #291: no unauthenticated proxy route and no header the
 order service would have to accept besides `Authorization`.
@@ -209,6 +220,24 @@ The two 503s are told apart by the body: Backstage's own says `the order
 service is not configured`. The service's message of a 502 or an unexpected
 error is not shown, as it may name internal hosts; it stays in
 `serviceMessage`. A name or ID of `''`, `.` or `..` is refused before the call.
+
+## Approvals page (`/approvals`, #331)
+
+For platform engineers (epic #328). The sidebar shows **Approvals** where
+`machineryOrder.zitadelProjectId` is set. The page lists
+`GET /api/orders/orders?approvable=true` (the orders in `PROpen` the user may
+approve now, as the order service decides) and keeps it current: it follows
+the watch of every visible order and reads the list again after a change
+(the service's watch with `approvable=true` would not tell when someone else
+approves an order). Without a stream it reads the list every 30 seconds.
+
+`?order=<id>` selects an order (a notification can link there): template,
+orderer, reason, management cluster, pull request, parameters (the
+effective ones when the service has them) and the rendered files. **Approve**
+takes an optional comment, **Reject** a required reason (both at most 500
+characters); both send the order's `resourceVersion`. The service merges or
+closes the pull request; its refusals (403, 409) are shown in its words.
+Backstage keeps no state and makes no decision of its own.
 
 ## Order cards: status and "How to use"
 
