@@ -115,7 +115,8 @@ proxy:
       pathRewrite:
         '^/api/proxy/machinery': ''
       allowedHeaders: ['*']
-      credentials: 'dangerously-allow-unauthenticated'
+      # No credentials setting: the default 'require' answers 401 without a
+      # Backstage token. The machinery claim picker sends it via fetchApi (#369).
 
 # Reference documentation http://backstage.io/docs/features/techdocs/configuration
 # Note: After experimenting with basic setup, use CI/CD to generate docs
