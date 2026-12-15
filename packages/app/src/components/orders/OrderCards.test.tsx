@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   MockConfigApi,
   renderInTestApp,
@@ -53,6 +53,7 @@ const openWatch = (onOpen?: (o: WatchOrderOptions) => void) =>
 async function render(
   api: Partial<MachineryOrderApi>,
   ui: JSX.Element = <OrderCards orderId="ord-1" />,
+  machineryOrder: Record<string, string> = {},
 ) {
   const full: MachineryOrderApi = {
     listTemplates: jest.fn(),
@@ -67,6 +68,7 @@ async function render(
     watchOrders: jest.fn(),
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
+    dismissOrder: jest.fn(),
     ...api,
   };
   return {
@@ -76,7 +78,9 @@ async function render(
         apis={[
           [
             configApiRef,
-            new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
+            new MockConfigApi({
+              machineryOrder: { zitadelProjectId: '123', ...machineryOrder },
+            }),
           ],
           [oidcAuthApiRef, { getAccessToken: async () => TOKEN } as any],
           [machineryOrderApiRef, full],
@@ -162,6 +166,70 @@ describe('OrderCards', () => {
     });
     expect(await screen.findByText('the name is taken')).toBeInTheDocument();
     expect(screen.getByText(/Contact the platform team/)).toBeInTheDocument();
+  });
+
+  it('links the order in the order service UI only with uiUrl (#368)', async () => {
+    await render(
+      { getOrder: jest.fn(async () => order('PROpen')) },
+      undefined,
+      { uiUrl: 'https://orders.example/' },
+    );
+    expect(
+      (await screen.findByText('Open in the order service')).closest('a'),
+    ).toHaveAttribute('href', 'https://orders.example/ui/orders/ord-1');
+    // PROpen: nothing to dismiss.
+    expect(screen.queryByText('Dismiss')).not.toBeInTheDocument();
+  });
+
+  it('has no order service link without uiUrl', async () => {
+    await render({ getOrder: jest.fn(async () => order('PROpen')) });
+    expect(await screen.findByText('Waiting for approval')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Open in the order service'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('dismisses a failed order after a confirmation (#368)', async () => {
+    const failed = order('Failed', { message: 'the name is taken' });
+    failed.metadata.resourceVersion = '41';
+    const dismissed = order('Dismissed');
+    const { api } = await render({
+      getOrder: jest.fn(async () => failed),
+      dismissOrder: jest.fn(async () => dismissed),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(api.dismissOrder).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Dismiss order' }),
+    );
+    await waitFor(() =>
+      expect(api.dismissOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        resourceVersion: '41',
+      }),
+    );
+    expect(await screen.findByText('Closed')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the service's refusal of a dismiss (#368)", async () => {
+    await render({
+      getOrder: jest.fn(async () => order('Cancelled')),
+      dismissOrder: jest.fn(async () => {
+        throw toMachineryOrderError(409, {
+          error: 'pull request #7 is still open',
+        });
+      }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Dismiss order' }),
+    );
+    // The service's words, as errors.ts formats them.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /pull request #7 is still open/i,
+    );
   });
 
   it('shows "How to use" for a Ready order, with raw HTML as text', async () => {

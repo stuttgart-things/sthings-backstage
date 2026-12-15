@@ -58,6 +58,11 @@ export interface OrderState {
   token?: string;
   signIn: () => Promise<void>;
   signingIn: boolean;
+  /**
+   * Shows an order the service answered (dismiss, #368): a settled order is
+   * no longer followed, so its answer would not arrive otherwise.
+   */
+  replace: (order: MachineryOrder) => void;
 }
 
 /** 403/404: the order service says the order is not there for this user. */
@@ -206,6 +211,7 @@ export function useOrder(id: string): OrderState {
     token,
     signIn: auth.signIn,
     signingIn: auth.signingIn,
+    replace: show,
   };
 }
 

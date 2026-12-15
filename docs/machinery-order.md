@@ -32,9 +32,10 @@ machineryOrder:
   zitadelProjectId: ${MACHINERY_ORDER_ZITADEL_PROJECT_ID}  # frontend: token audience
 ```
 
-`baseUrl` and `uiUrl` are backend-only. `zitadelProjectId` is visible to the
-frontend: the ID of the ZITADEL project the order service accepts tokens for.
-Unset, the fields say ordering is not configured.
+`baseUrl` is backend-only. `zitadelProjectId` is visible to the frontend: the
+ID of the ZITADEL project the order service accepts tokens for. Unset, the
+fields say ordering is not configured. `uiUrl` is visible to the frontend
+too (public, #368): the order status card links the order there.
 
 TLS is always verified. A private CA goes in `NODE_EXTRA_CA_CERTS`.
 
@@ -134,6 +135,7 @@ Backstage's own token never reaches the service.
 | `GET /api/orders/orders/watch` | `GET /api/v1/orders/watch` with the same filters, every visible order (server-sent events) |
 | `POST /api/orders/orders/:id/approve` | `POST /api/v1/orders/{id}/approve`, body `{comment?, resourceVersion?}` |
 | `POST /api/orders/orders/:id/reject` | `POST /api/v1/orders/{id}/reject`, body `{reason, resourceVersion?}` (reason required) |
+| `POST /api/orders/orders/:id/dismiss` | `POST /api/v1/orders/{id}/dismiss`, body `{resourceVersion?}` (#368) |
 
 Status and body of the service are passed through, so a field can show 400
 field errors, "login expired" (401) and "identity provider unavailable"
@@ -266,9 +268,16 @@ on (stuttgart-things#5149, Baustein B):
 | TearingDown | Being removed | Flux and Crossplane |
 | Cancelled, Deleted, Dismissed | Cancelled, Removed, Closed | Nobody |
 
-Below: pull request and its state, management cluster, the live message
+Below: the link to the order in the order service UI (only with `uiUrl`),
+pull request and its state, management cluster, the live message
 (`status.live`), Flux revision, template, and the timeline from
 `status.history`.
+
+**Dismiss** (#368). A Failed or Cancelled order has a "Dismiss" button. After
+a confirmation the card sends `POST /api/orders/orders/:id/dismiss` with the
+`resourceVersion` it shows; the order service checks that nothing of the
+order is left (pull request, file, resource) and closes it as `Dismissed`.
+Its refusal (409, with the reason) or 403 (not your order) is shown as it is.
 
 **How to use.** `GET /api/orders/orders/:id/usage`, the same text as the
 claims CLI and the orders UI. Shown only while the order is Ready and has a

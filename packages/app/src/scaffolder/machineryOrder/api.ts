@@ -114,6 +114,12 @@ export interface RejectInput {
   resourceVersion?: string;
 }
 
+/** Body of a dismiss (#368). */
+export interface DismissInput {
+  /** The order as the user saw it; the service answers 409 if it moved. */
+  resourceVersion?: string;
+}
+
 /** One entry of `status.history`. */
 export interface OrderPhaseTransition {
   phase: string;
@@ -253,6 +259,15 @@ export interface MachineryOrderApi {
     token: string,
     input: RejectInput,
   ): Promise<MachineryOrder>;
+  /**
+   * Closes a Failed or Cancelled order as Dismissed. The service checks that
+   * nothing of it is left and answers 409 with the reason otherwise (#368).
+   */
+  dismissOrder(
+    id: string,
+    token: string,
+    input: DismissInput,
+  ): Promise<MachineryOrder>;
 }
 
 export const machineryOrderApiRef = createApiRef<MachineryOrderApi>({
@@ -343,6 +358,18 @@ export class MachineryOrderClient implements MachineryOrderApi {
     input: RejectInput,
   ): Promise<MachineryOrder> {
     return this.send(`/orders/${segment(id, 'order ID')}/reject`, token, input);
+  }
+
+  async dismissOrder(
+    id: string,
+    token: string,
+    input: DismissInput,
+  ): Promise<MachineryOrder> {
+    return this.send(
+      `/orders/${segment(id, 'order ID')}/dismiss`,
+      token,
+      input,
+    );
   }
 
   private async stream(

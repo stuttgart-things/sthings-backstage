@@ -66,6 +66,7 @@ async function render(api: Partial<MachineryOrderApi>, path = '/approvals') {
     watchOrders: openWatch(),
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
+    dismissOrder: jest.fn(),
     ...api,
   };
   await renderInTestApp(
