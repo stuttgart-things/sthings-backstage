@@ -1,3 +1,10 @@
+# [1.62.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.61.0...v1.62.0) (2026-12-15)
+
+
+### Features
+
+* **approval:** show and decide teardowns in /approvals ([#372](https://github.com/stuttgart-things/sthings-backstage/issues/372)) ([#374](https://github.com/stuttgart-things/sthings-backstage/issues/374)) ([2b2147e](https://github.com/stuttgart-things/sthings-backstage/commit/2b2147e3929c8542ca2bdfa0ccfe8aaec4b36eca)), closes [machinery-order-service#101](https://github.com/machinery-order-service/issues/101)
+
 # [1.61.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.60.0...v1.61.0) (2026-12-15)
 
 
