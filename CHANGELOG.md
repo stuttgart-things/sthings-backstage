@@ -1,3 +1,10 @@
+# [1.61.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.60.0...v1.61.0) (2026-12-15)
+
+
+### Features
+
+* **orders:** dismiss a failed order and link it in the order service UI ([#368](https://github.com/stuttgart-things/sthings-backstage/issues/368)) ([#373](https://github.com/stuttgart-things/sthings-backstage/issues/373)) ([b63fb5b](https://github.com/stuttgart-things/sthings-backstage/commit/b63fb5b1310d15e4b8fa6f8bcecbbee51b30df92))
+
 # [1.60.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.59.1...v1.60.0) (2026-12-14)
 
 
