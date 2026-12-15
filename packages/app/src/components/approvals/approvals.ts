@@ -5,7 +5,10 @@
  *
  * @packageDocumentation
  */
-import { MachineryOrder } from '../../scaffolder/machineryOrder/api';
+import {
+  MachineryOrder,
+  OrderDecision,
+} from '../../scaffolder/machineryOrder/api';
 
 /** The service's limit for a comment or reason (ADR 0007). */
 export const MAX_DECISION_TEXT = 500;
@@ -49,16 +52,44 @@ export function clusterOf(order: MachineryOrder): string {
 }
 
 /**
+ * Whether the approval is about the order's teardown: its delete-claim
+ * pull request is open (`TeardownPROpen`, machinery-order-service#101).
+ * The service's `approvable` list holds both; the phase tells them apart.
+ */
+export function isTeardown(order: MachineryOrder): boolean {
+  return order.status?.phase === 'TeardownPROpen';
+}
+
+/** The decision the approver would make: the teardown's or the order's. */
+export function currentDecision(
+  order: MachineryOrder,
+): OrderDecision | undefined {
+  return isTeardown(order)
+    ? order.spec?.teardown?.decision
+    : order.spec?.decision;
+}
+
+/** `Kind name` (with namespace) of what the order built, or ''. */
+export function xrText(order: MachineryOrder): string {
+  const x = order.status?.xrRef;
+  if (!x?.kind || !x.name) return '';
+  return `${x.kind} ${x.namespace ? `${x.namespace}/` : ''}${x.name}`;
+}
+
+/**
  * Why the decision dialog cannot be sent yet, or undefined: a reject needs
  * a reason, both at most {@link MAX_DECISION_TEXT} characters.
  */
 export function decisionProblem(
   kind: 'approve' | 'reject',
   text: string,
+  teardown = false,
 ): string | undefined {
   const t = text.trim();
   if (kind === 'reject' && !t)
-    return 'A reason is required: the orderer reads it.';
+    return teardown
+      ? 'A reason is required: whoever asked for the deletion reads it.'
+      : 'A reason is required: the orderer reads it.';
   if (t.length > MAX_DECISION_TEXT) {
     return `At most ${MAX_DECISION_TEXT} characters.`;
   }

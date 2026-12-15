@@ -1,9 +1,12 @@
 import {
   byCreation,
   clusterOf,
+  currentDecision,
   decisionProblem,
+  isTeardown,
   parameterRows,
   shortRef,
+  xrText,
 } from './approvals';
 
 describe('approvals helpers', () => {
@@ -59,5 +62,31 @@ describe('approvals helpers', () => {
         .sort(byCreation)
         .map(x => x.metadata.name),
     ).toEqual(['2026-12-03', '2026-12-02', '2026-12-01']);
+  });
+
+  it('tells a teardown from an order and picks its decision', () => {
+    const d = { decision: 'Approved', by: 'user:default/pe', at: 'x' };
+    const t = {
+      metadata: { name: 'o' },
+      spec: { decision: undefined, teardown: { decision: d } },
+      status: {
+        phase: 'TeardownPROpen',
+        xrRef: { kind: 'VM', name: 'a', namespace: 'ns' },
+      },
+    };
+    expect(isTeardown(t)).toBe(true);
+    expect(currentDecision(t)).toBe(d);
+    expect(xrText(t)).toBe('VM ns/a');
+    const o = {
+      metadata: { name: 'o' },
+      spec: { decision: d },
+      status: { phase: 'PROpen' },
+    };
+    expect(isTeardown(o)).toBe(false);
+    expect(currentDecision(o)).toBe(d);
+    expect(xrText(o)).toBe('');
+    expect(decisionProblem('reject', '', true)).toMatch(
+      /asked for the deletion/,
+    );
   });
 });

@@ -158,7 +158,16 @@ export interface MachineryOrder {
     /** The approval decision (ADR 0007). */
     decision?: OrderDecision;
     autoMerge?: { rule?: string };
-    teardown?: { autoMerge?: { rule?: string } };
+    /** The teardown request; `decision` is its approval (MOS#101). */
+    teardown?: {
+      attempt?: number;
+      requestedBy?: string;
+      /** RFC 3339 */
+      requestedAt?: string;
+      reason?: string;
+      autoMerge?: { rule?: string };
+      decision?: OrderDecision;
+    };
     [key: string]: unknown;
   };
   status?: {
@@ -176,7 +185,18 @@ export interface MachineryOrder {
     };
     usage?: { renderedAt?: string };
     history?: OrderPhaseTransition[];
-    teardown?: { delivery?: { pullRequest?: OrderPullRequest } };
+    teardown?: {
+      attempt?: number;
+      outcome?: string;
+      delivery?: { pullRequest?: OrderPullRequest };
+    };
+    /** The XR the order built. */
+    xrRef?: {
+      apiVersion?: string;
+      kind?: string;
+      name?: string;
+      namespace?: string;
+    };
     [key: string]: unknown;
   };
 }
