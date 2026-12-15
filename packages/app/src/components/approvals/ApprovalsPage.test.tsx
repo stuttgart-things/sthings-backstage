@@ -45,6 +45,37 @@ function order(name = 'ord-1', extra: any = {}): MachineryOrder {
   };
 }
 
+/** An order whose teardown waits for approval (MOS#101). */
+function teardownOrder(name = 'ord-2', decision?: any): MachineryOrder {
+  const o = order(name);
+  return {
+    ...o,
+    spec: {
+      ...o.spec,
+      teardown: {
+        attempt: 1,
+        requestedBy: 'user:default/ops',
+        requestedAt: '2026-12-15T10:00:00Z',
+        reason: 'project finished',
+        decision,
+      },
+    },
+    status: {
+      phase: 'TeardownPROpen',
+      delivery: {
+        pullRequest: { number: 12, url: 'https://github.com/o/r/pull/12' },
+      },
+      xrRef: { kind: 'HarvesterVM', name: 'vm-a' },
+      teardown: {
+        attempt: 1,
+        delivery: {
+          pullRequest: { number: 34, url: 'https://github.com/o/r/pull/34' },
+        },
+      },
+    },
+  };
+}
+
 const openWatch = () =>
   jest.fn(
     (_token: string, o: WatchOrderOptions) =>
@@ -187,6 +218,113 @@ describe('ApprovalsPage', () => {
       await screen.findByText(
         'The order was approved by user:default/b already.',
       ),
+    ).toBeInTheDocument();
+  });
+
+  it('marks a teardown and shows what it deletes', async () => {
+    await render(
+      {
+        listOrders: jest.fn(async () => ({
+          items: [order(), teardownOrder()],
+        })),
+        getOrder: jest.fn(async () => teardownOrder()),
+      },
+      '/approvals?order=ord-2',
+    );
+    expect(await screen.findByText('Delete')).toBeInTheDocument();
+    expect(screen.getByText('HarvesterVM vm-a · ord-2')).toBeInTheDocument();
+    expect(screen.getByText(/ops · machinery-hv/)).toBeInTheDocument();
+    expect(
+      await screen.findByText('Deletion of order ord-2'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Delete HarvesterVM vm-a on machinery-hv'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('project finished')).toBeInTheDocument();
+    expect(screen.getByText('#34').closest('a')).toHaveAttribute(
+      'href',
+      'https://github.com/o/r/pull/34',
+    );
+    // The order's files are not shown; its parameters are folded away.
+    expect(screen.queryByText('clusters/hv/vm-a.yaml')).toBeNull();
+    expect(
+      screen.getByText('Parameters the order was placed with'),
+    ).toBeInTheDocument();
+  });
+
+  it('approves a teardown with a warning that it deletes', async () => {
+    const approved = teardownOrder('ord-2', {
+      decision: 'Approved',
+      by: 'user:default/pe',
+      at: '2026-12-15T11:00:00Z',
+    });
+    const api = await render(
+      {
+        listOrders: jest.fn(async () => ({ items: [teardownOrder()] })),
+        getOrder: jest.fn(async () => teardownOrder()),
+        approveOrder: jest.fn(async () => approved),
+      },
+      '/approvals?order=ord-2',
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Approve deletion' }),
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).getByText(/DELETES HarvesterVM vm-a on machinery-hv/),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      Array.from(dialog.querySelectorAll('button')).find(
+        b => b.textContent === 'Approve deletion',
+      )!,
+    );
+    await waitFor(() =>
+      expect(api.approveOrder).toHaveBeenCalledWith('ord-2', TOKEN, {
+        comment: undefined,
+        resourceVersion: '41',
+      }),
+    );
+    expect(
+      await screen.findByText(/^Deletion approved\. /),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Approved by user:default\/pe/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Approve deletion' }),
+    ).toBeNull();
+  });
+
+  it('rejects a teardown with a reason', async () => {
+    const api = await render(
+      {
+        listOrders: jest.fn(async () => ({ items: [teardownOrder()] })),
+        getOrder: jest.fn(async () => teardownOrder()),
+        rejectOrder: jest.fn(async () => teardownOrder()),
+      },
+      '/approvals?order=ord-2',
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Reject' }),
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/the resource stays/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByRole('textbox'), {
+      target: { value: 'still in use' },
+    });
+    await userEvent.click(
+      Array.from(dialog.querySelectorAll('button')).find(
+        b => b.textContent === 'Reject',
+      )!,
+    );
+    await waitFor(() =>
+      expect(api.rejectOrder).toHaveBeenCalledWith('ord-2', TOKEN, {
+        reason: 'still in use',
+        resourceVersion: '41',
+      }),
+    );
+    expect(
+      await screen.findByText(/^Deletion rejected\. /),
     ).toBeInTheDocument();
   });
 });

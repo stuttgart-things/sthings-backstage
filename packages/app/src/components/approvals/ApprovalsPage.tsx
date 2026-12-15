@@ -1,6 +1,9 @@
 /**
  * `/approvals`: orders the platform engineer may approve now, their
  * details, and Approve / Reject (sthings-backstage#331, epic #328).
+ * Teardowns waiting for approval (phase `TeardownPROpen`,
+ * machinery-order-service#101, sthings-backstage#372) are in the same list,
+ * marked "Delete": approving one deletes the resource.
  *
  * Backstage only shows and passes on: the list, who may decide and
  * whether an order still can be decided are the order service's answers
@@ -30,6 +33,7 @@ import {
   AccordionSummary,
   Box,
   Button,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -55,10 +59,13 @@ import { KEEP_LABELS } from '../catalog/keepLabels';
 import { phaseTitle } from '../orders/orderStatus';
 import {
   clusterOf,
+  currentDecision,
   decisionProblem,
+  isTeardown,
   MAX_DECISION_TEXT,
   parameterRows,
   shortRef,
+  xrText,
 } from './approvals';
 import { ApprovalsState, useApprovals } from './useApprovals';
 
@@ -125,25 +132,50 @@ export function ApprovalsList({
       )}
       {state.status === 'loaded' && state.items.length > 0 && (
         <List aria-label="Orders to approve">
-          {state.items.map(o => (
-            <ListItem
-              key={o.metadata.name}
-              button
-              selected={o.metadata.name === selected}
-              onClick={() => onSelect(o.metadata.name)}
-            >
-              <ListItemText
-                primary={`${o.spec?.template ?? 'order'} · ${o.metadata.name}`}
-                secondary={[
-                  shortRef(o.spec?.requestedBy),
-                  clusterOf(o),
-                  time(o.metadata.creationTimestamp),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              />
-            </ListItem>
-          ))}
+          {state.items.map(o => {
+            const teardown = isTeardown(o);
+            return (
+              <ListItem
+                key={o.metadata.name}
+                button
+                selected={o.metadata.name === selected}
+                onClick={() => onSelect(o.metadata.name)}
+              >
+                <ListItemText
+                  primary={
+                    <>
+                      {teardown && (
+                        <Chip
+                          label="Delete"
+                          size="small"
+                          color="secondary"
+                          style={{ marginRight: 8 }}
+                        />
+                      )}
+                      {`${
+                        (teardown && xrText(o)) || o.spec?.template || 'order'
+                      } · ${o.metadata.name}`}
+                    </>
+                  }
+                  secondary={[
+                    shortRef(
+                      teardown
+                        ? o.spec?.teardown?.requestedBy
+                        : o.spec?.requestedBy,
+                    ),
+                    clusterOf(o),
+                    time(
+                      teardown
+                        ? o.spec?.teardown?.requestedAt
+                        : o.metadata.creationTimestamp,
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                />
+              </ListItem>
+            );
+          })}
         </List>
       )}
     </InfoCard>
@@ -156,30 +188,52 @@ type Decision = 'approve' | 'reject';
 export function DecisionDialog({
   kind,
   orderId,
+  teardown = false,
+  what,
   busy,
   onCancel,
   onSubmit,
 }: {
   kind: Decision | undefined;
   orderId: string;
+  /** The decision is about the order's teardown: approving deletes. */
+  teardown?: boolean;
+  /** What a teardown deletes, e.g. `VM vm-a on machinery-hv`. */
+  what?: string;
   busy: boolean;
   onCancel: () => void;
   onSubmit: (text: string) => void;
 }) {
   const [text, setText] = useState('');
   useEffect(() => setText(''), [kind]);
-  const problem = kind ? decisionProblem(kind, text) : undefined;
+  const problem = kind ? decisionProblem(kind, text, teardown) : undefined;
   const approve = kind === 'approve';
+  let explanation: string;
+  if (teardown) {
+    explanation = approve
+      ? `The order service merges the delete-claim pull request once its checks pass. This DELETES ${
+          what || 'the resource'
+        }; it cannot be undone.`
+      : 'The order service closes the delete-claim pull request; the resource stays and whoever asked for the deletion reads your reason.';
+  } else {
+    explanation = approve
+      ? 'The order service merges the pull request once its checks pass.'
+      : 'The order service closes the pull request; the order ends cancelled and the orderer reads your reason.';
+  }
+  let title = `${approve ? 'Approve' : 'Reject'} order ${orderId}`;
+  if (teardown) {
+    title = `${approve ? 'Approve' : 'Reject'} deletion of order ${orderId}`;
+  }
   return (
     <Dialog open={!!kind} onClose={onCancel} fullWidth maxWidth="sm">
-      <DialogTitle>
-        {approve ? 'Approve' : 'Reject'} order {orderId}
-      </DialogTitle>
+      <DialogTitle>{title}</DialogTitle>
       <DialogContent>
-        <Typography variant="body2" gutterBottom>
-          {approve
-            ? 'The order service merges the pull request once its checks pass.'
-            : 'The order service closes the pull request; the order ends cancelled and the orderer reads your reason.'}
+        <Typography
+          variant="body2"
+          gutterBottom
+          color={teardown && approve ? 'error' : 'initial'}
+        >
+          {explanation}
         </Typography>
         <TextField
           id="approval-decision-text"
@@ -209,18 +263,36 @@ export function DecisionDialog({
           disabled={busy || !!problem}
           onClick={() => onSubmit(text.trim())}
         >
-          {approve ? 'Approve' : 'Reject'}
+          {approve && teardown && 'Approve deletion'}
+          {approve && !teardown && 'Approve'}
+          {!approve && 'Reject'}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-/** Facts of the order for the approver. */
+/** Facts of the order for the approver; a teardown's come first. */
 export function detailRows(
   order: MachineryOrder,
 ): Record<string, string | JSX.Element> {
   const rows: Record<string, string | JSX.Element> = {};
+  if (isTeardown(order)) {
+    const t = order.spec?.teardown;
+    const cluster = clusterOf(order);
+    rows.Action = `Delete ${xrText(order) || 'the resource'}${
+      cluster ? ` on ${cluster}` : ''
+    }`;
+    if (t?.requestedBy) rows['Deletion requested by'] = t.requestedBy;
+    if (t?.requestedAt) rows['Deletion requested'] = time(t.requestedAt);
+    if (t?.reason) rows['Deletion reason'] = t.reason;
+    const tpr = order.status?.teardown?.delivery?.pullRequest;
+    if (tpr?.url) {
+      rows['Delete-claim pull request'] = (
+        <Link to={tpr.url}>{tpr.number ? `#${tpr.number}` : tpr.url}</Link>
+      );
+    }
+  }
   if (order.spec?.template) rows.Template = order.spec.template;
   if (order.spec?.requestedBy) rows['Requested by'] = order.spec.requestedBy;
   if (order.spec?.reason) rows.Reason = order.spec.reason;
@@ -236,7 +308,7 @@ export function detailRows(
       <Link to={pr.url}>{pr.number ? `#${pr.number}` : pr.url}</Link>
     );
   }
-  const d = order.spec?.decision;
+  const d = currentDecision(order);
   if (d) {
     rows.Decision = `${d.decision} by ${d.by}${
       d.at ? ` (${time(d.at)})` : ''
@@ -266,6 +338,8 @@ export function ApprovalDetail({
   const [result, setResult] = useState<
     { severity: 'success' | 'error'; text: string } | undefined
   >();
+
+  const teardown = !!order && isTeardown(order);
 
   const load = useCallback(async () => {
     try {
@@ -298,13 +372,17 @@ export function ApprovalDetail({
               resourceVersion,
             });
       if (updated?.metadata?.name) setOrder(updated);
-      setResult({
-        severity: 'success',
-        text:
+      let done =
+        dialog === 'approve'
+          ? 'Approved. The order service merges the pull request once its checks pass.'
+          : 'Rejected. The order service closes the pull request.';
+      if (teardown) {
+        done =
           dialog === 'approve'
-            ? 'Approved. The order service merges the pull request once its checks pass.'
-            : 'Rejected. The order service closes the pull request.',
-      });
+            ? 'Deletion approved. The order service merges the delete-claim pull request once its checks pass; then the resource is deleted.'
+            : 'Deletion rejected. The order service closes the delete-claim pull request; the resource stays.';
+      }
+      setResult({ severity: 'success', text: done });
       onDecided();
     } catch (e) {
       // 403 (own order, no rule) and 409 (moved on) carry the service's words.
@@ -318,9 +396,34 @@ export function ApprovalDetail({
   };
 
   const params = order ? parameterRows(order) : [];
-  const files = order?.spec?.rendered?.files ?? [];
+  // A teardown deletes what the order built: its files are not news.
+  const files = teardown ? [] : (order?.spec?.rendered?.files ?? []);
+  const cluster = order ? clusterOf(order) : '';
+  const what = order
+    ? `${xrText(order) || 'the resource'}${cluster ? ` on ${cluster}` : ''}`
+    : undefined;
+  const paramTable = (
+    <Table size="small" aria-label="Parameters">
+      <TableHead>
+        <TableRow>
+          <TableCell>Name</TableCell>
+          <TableCell>Value</TableCell>
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {params.map(p => (
+          <TableRow key={p.name}>
+            <TableCell>{p.name}</TableCell>
+            <TableCell style={{ wordBreak: 'break-all' }}>{p.value}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
   return (
-    <InfoCard title={`Order ${orderId}`}>
+    <InfoCard
+      title={teardown ? `Deletion of order ${orderId}` : `Order ${orderId}`}
+    >
       {!order && !loadError && <Progress />}
       {loadError && (
         <Typography variant="body2" color="error">
@@ -344,15 +447,15 @@ export function ApprovalDetail({
             metadata={detailRows(order)}
             options={KEEP_LABELS}
           />
-          {approvable && !order.spec?.decision && (
+          {approvable && !currentDecision(order) && (
             <Box mt={2} display="flex" style={{ gap: 8 }}>
               <Button
                 variant="contained"
-                color="primary"
+                color={teardown ? 'secondary' : 'primary'}
                 disabled={busy}
                 onClick={() => setDialog('approve')}
               >
-                Approve
+                {teardown ? 'Approve deletion' : 'Approve'}
               </Button>
               <Button
                 variant="outlined"
@@ -364,30 +467,25 @@ export function ApprovalDetail({
               </Button>
             </Box>
           )}
-          {params.length > 0 && (
+          {params.length > 0 && !teardown && (
             <>
               <Typography variant="subtitle2" style={{ marginTop: 24 }}>
                 Parameters
               </Typography>
-              <Table size="small" aria-label="Parameters">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Name</TableCell>
-                    <TableCell>Value</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {params.map(p => (
-                    <TableRow key={p.name}>
-                      <TableCell>{p.name}</TableCell>
-                      <TableCell style={{ wordBreak: 'break-all' }}>
-                        {p.value}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              {paramTable}
             </>
+          )}
+          {params.length > 0 && teardown && (
+            <Box mt={3}>
+              <Accordion>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                  <Typography variant="body2">
+                    Parameters the order was placed with
+                  </Typography>
+                </AccordionSummary>
+                <AccordionDetails>{paramTable}</AccordionDetails>
+              </Accordion>
+            </Box>
           )}
           {files.length > 0 && (
             <>
@@ -415,6 +513,8 @@ export function ApprovalDetail({
       <DecisionDialog
         kind={dialog}
         orderId={orderId}
+        teardown={teardown}
+        what={what}
         busy={busy}
         onCancel={() => setDialog(undefined)}
         onSubmit={decide}
@@ -433,7 +533,7 @@ export function ApprovalsPage() {
     <Page themeId="tool">
       <Header
         title="Approvals"
-        subtitle="Orders waiting for a platform engineer"
+        subtitle="Orders and deletions waiting for a platform engineer"
       />
       <Content>
         <Grid container spacing={3} alignItems="flex-start">
