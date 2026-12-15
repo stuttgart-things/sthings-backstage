@@ -33,6 +33,25 @@ const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const LIST_QUERY = ['approvable', 'mine', 'phase', 'cluster', 'all'] as const;
 const QUERY_VALUE = /^[A-Za-z0-9-]{1,63}$/;
 
+/**
+ * The body of a dismiss for the service: only `resourceVersion` (the order
+ * as the user saw it; the service answers 409 if it moved). A string, or
+ * why not (400).
+ */
+export function dismissBody(
+  body: unknown,
+): { body: Record<string, string> } | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const v = b.resourceVersion;
+  if (v === undefined || v === null) return { body: {} };
+  if (typeof v !== 'string')
+    return { error: 'resourceVersion must be a string' };
+  return { body: { resourceVersion: v } };
+}
+
 /** The service's limit for a comment or reason (internal/api/approval.go). */
 export const MAX_DECISION_TEXT = 500;
 
@@ -93,6 +112,8 @@ export function decisionBody(
  *   GET /orders/:id/watch     its changes as server-sent events (below)
  *   POST /orders/:id/approve  approve its pull request ({comment?, resourceVersion?})
  *   POST /orders/:id/reject   reject it ({reason, resourceVersion?})
+ *   POST /orders/:id/dismiss  close a Failed/Cancelled order ({resourceVersion?});
+ *                             the service checks that nothing of it is left (#368)
  *
  * Backstage decides nothing itself: who may approve, and whether the order
  * still can be, is the order service's answer (403, 409), passed through
@@ -217,11 +238,16 @@ export function createOrdersRouter(
   );
 
   const decide =
-    (verb: 'approve' | 'reject', text: 'comment' | 'reason') =>
+    (
+      verb: 'approve' | 'reject' | 'dismiss',
+      shape: (
+        body: unknown,
+      ) => { body: Record<string, string> } | { error: string },
+    ) =>
     async (req: express.Request, res: express.Response) => {
       const ok = await prepare(req, res, { name: 'id', pattern: ORDER_ID });
       if (!ok) return;
-      const body = decisionBody(req.body, text);
+      const body = shape(req.body);
       if ('error' in body) {
         error(res, 400, body.error);
         return;
@@ -241,8 +267,19 @@ export function createOrdersRouter(
 
   // A decision is a few hundred characters; 16 KB leaves room for JSON.
   const json = express.json({ limit: '16kb' });
-  router.post('/orders/:id/approve', json, decide('approve', 'comment'));
-  router.post('/orders/:id/reject', json, decide('reject', 'reason'));
+  router.post(
+    '/orders/:id/approve',
+    json,
+    decide('approve', b => decisionBody(b, 'comment')),
+  );
+  router.post(
+    '/orders/:id/reject',
+    json,
+    decide('reject', b => decisionBody(b, 'reason')),
+  );
+  // Whether anything of the order is left is the service's check (409 with
+  // the reason); whose order it is, too (403).
+  router.post('/orders/:id/dismiss', json, decide('dismiss', dismissBody));
 
   /**
    * The order's changes as server-sent events: `event: order` with the

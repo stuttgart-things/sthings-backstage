@@ -68,6 +68,7 @@ describe('MachineryOrderClient', () => {
       c.approveOrder('ord-1', 'tok', { comment: 'ok', resourceVersion: '3' }),
     ).resolves.toEqual(o);
     await c.rejectOrder('ord-1', 'tok', { reason: 'no' });
+    await c.dismissOrder('ord-1', 'tok', { resourceVersion: '4' });
     expect(fetch.mock.calls[0]).toEqual([
       'http://backstage/api/orders/orders/ord-1/approve',
       {
@@ -82,6 +83,12 @@ describe('MachineryOrderClient', () => {
     ]);
     expect(fetch.mock.calls[1][0]).toBe(
       'http://backstage/api/orders/orders/ord-1/reject',
+    );
+    expect(fetch.mock.calls[2][0]).toBe(
+      'http://backstage/api/orders/orders/ord-1/dismiss',
+    );
+    expect(fetch.mock.calls[2][1]?.body).toBe(
+      JSON.stringify({ resourceVersion: '4' }),
     );
     expect(fetch.mock.calls[1][1]?.body).toBe(JSON.stringify({ reason: 'no' }));
   });

@@ -67,7 +67,11 @@ export interface Config {
   machineryOrder?: {
     /** Base URL of the order service API (MACHINERY_ORDER_URL). */
     baseUrl?: string;
-    /** Base URL of its web UI for order links (MACHINERY_ORDER_UI_URL); unset = no links. */
+    /**
+     * Base URL of its web UI for order links (MACHINERY_ORDER_UI_URL); unset =
+     * no links. Public: the order cards link to it (#368).
+     * @visibility frontend
+     */
     uiUrl?: string;
   };
 }

@@ -10,7 +10,7 @@
  *
  * @packageDocumentation
  */
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import {
   InfoCard,
   Link,
@@ -22,14 +22,23 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Grid,
   List,
   ListItem,
   ListItemText,
   Typography,
 } from '@material-ui/core';
+import { configApiRef, useApi } from '@backstage/core-plugin-api';
 import { useEntity } from '@backstage/plugin-catalog-react';
-import { MachineryOrder } from '../../scaffolder/machineryOrder/api';
+import {
+  MachineryOrder,
+  machineryOrderApiRef,
+} from '../../scaffolder/machineryOrder/api';
 import { KEEP_LABELS } from '../catalog/keepLabels';
 import {
   isPlatformPart,
@@ -55,12 +64,34 @@ function time(value: string | undefined): string {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
 
+/**
+ * The order's page in the order service UI (`machineryOrder.uiUrl`), or
+ * undefined without one (#368).
+ */
+export function orderUiLink(
+  uiUrl: string | undefined,
+  id: string,
+): string | undefined {
+  const base = uiUrl?.trim().replace(/\/+$/, '');
+  if (!base) return undefined;
+  return `${base}/ui/orders/${encodeURIComponent(id)}`;
+}
+
+/** Phases the orderer can close as Dismissed (the service checks the rest). */
+export function canDismiss(phase: string | undefined): boolean {
+  return phase === 'Failed' || phase === 'Cancelled';
+}
+
 /** Facts below the headline; absent ones are left out. */
 export function statusRows(
   order: MachineryOrder,
   summary: OrderSummary,
+  uiLink?: string,
 ): Record<string, string | JSX.Element> {
   const rows: Record<string, string | JSX.Element> = {};
+  if (uiLink) {
+    rows['Order service'] = <Link to={uiLink}>Open in the order service</Link>;
+  }
   const pr =
     summary.waitingOn.pullRequest ?? order.status?.delivery?.pullRequest;
   if (pr?.url) {
@@ -117,8 +148,92 @@ function UpdatesHint({ state }: { state: OrderState }) {
   );
 }
 
+/**
+ * "Dismiss" for a Failed or Cancelled order (#368): after a confirmation,
+ * `POST /api/orders/orders/:id/dismiss`. The order service checks that
+ * nothing of the order is left; its refusal (409) or 403 is shown as it is.
+ */
+export function DismissAction({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  const api = useApi(machineryOrderApiRef);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const id = order.metadata.name;
+  if (!canDismiss(order.status?.phase) || !state.token) return null;
+  const token = state.token;
+
+  const dismiss = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const updated = await api.dismissOrder(id, token, {
+        resourceVersion: order.metadata.resourceVersion,
+      });
+      if (updated?.metadata?.name) state.replace(updated);
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Box mt={1}>
+      <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
+        Dismiss
+      </Button>
+      {problem && (
+        <Typography
+          variant="body2"
+          color="error"
+          role="alert"
+          style={{ marginTop: 8 }}
+        >
+          {problem}
+        </Typography>
+      )}
+      <Dialog open={open} onClose={() => !busy && setOpen(false)}>
+        <DialogTitle>Dismiss order {id}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            The order is closed and hidden from the lists. The order service
+            first checks that nothing of it is left: no pull request, no file in
+            the repository, no resource.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button color="primary" onClick={dismiss} disabled={busy}>
+            Dismiss order
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
 /** The status card's body for a loaded order. */
-function OrderStatusContent({ order }: { order: MachineryOrder }) {
+function OrderStatusContent({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  const config = useApi(configApiRef);
+  const uiLink = orderUiLink(
+    config.getOptionalString('machineryOrder.uiUrl'),
+    order.metadata.name,
+  );
   const summary = summarize(order);
   return (
     <>
@@ -154,9 +269,10 @@ function OrderStatusContent({ order }: { order: MachineryOrder }) {
         </Box>
       )}
       <StructuredMetadataTable
-        metadata={statusRows(order, summary)}
+        metadata={statusRows(order, summary, uiLink)}
         options={KEEP_LABELS}
       />
+      <DismissAction order={order} state={state} />
       <Timeline order={order} />
     </>
   );
@@ -228,7 +344,7 @@ export function OrderStatusCard({
       )}
       {state.status === 'loaded' && state.order && (
         <>
-          <OrderStatusContent order={state.order} />
+          <OrderStatusContent order={state.order} state={state} />
           <UpdatesHint state={state} />
         </>
       )}

@@ -474,6 +474,52 @@ describe('approvals (#329)', () => {
     }
   });
 
+  it('dismisses with the order token and passes 403/409 through (#368)', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders/ord-1/dismiss': {
+        status: 200,
+        body: order('Dismissed'),
+      },
+      'POST /api/v1/orders/ord-2/dismiss': {
+        status: 409,
+        body: { error: 'pull request #7 is still open' },
+      },
+      'POST /api/v1/orders/ord-3/dismiss': {
+        status: 403,
+        body: { error: 'not your order' },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      const ok = await post(`${s.url}/orders/ord-1/dismiss`, {
+        resourceVersion: '9',
+        by: 'mallory',
+      });
+      expect(ok.status).toBe(200);
+      const left = await post(`${s.url}/orders/ord-2/dismiss`, {});
+      expect(left.status).toBe(409);
+      expect(await left.json()).toEqual({
+        error: 'pull request #7 is still open',
+      });
+      expect((await post(`${s.url}/orders/ord-3/dismiss`, {})).status).toBe(
+        403,
+      );
+      expect(
+        (await post(`${s.url}/orders/ord-1/dismiss`, { resourceVersion: 9 }))
+          .status,
+      ).toBe(400);
+      expect(svc.seen.map(x => [x.path, x.body])).toEqual([
+        ['/api/v1/orders/ord-1/dismiss', { resourceVersion: '9' }],
+        ['/api/v1/orders/ord-2/dismiss', {}],
+        ['/api/v1/orders/ord-3/dismiss', {}],
+      ]);
+      expect(svc.seen[0].authorization).toBe(`Bearer ${TOKEN}`);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
   it('refuses a reject without reason, an invalid id and a missing token without calling the service', async () => {
     const svc = await fakeOrderService({});
     const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
