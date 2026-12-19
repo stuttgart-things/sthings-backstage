@@ -1,3 +1,10 @@
+## [1.62.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.62.0...v1.62.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **machinery-order:** no stack trace in the task log when the service refuses an order ([#376](https://github.com/stuttgart-things/sthings-backstage/issues/376)) ([0652821](https://github.com/stuttgart-things/sthings-backstage/commit/065282197837128763c524531d966d215ff42c52)), closes [#375](https://github.com/stuttgart-things/sthings-backstage/issues/375)
+
 # [1.62.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.61.0...v1.62.0) (2026-12-15)
 
 
