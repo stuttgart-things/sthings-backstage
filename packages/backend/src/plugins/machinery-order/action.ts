@@ -101,6 +101,14 @@ export function createMachineryOrderAction(
             .describe(
               'Merge the pull request once its checks pass, if a rule of the cluster allows it',
             ),
+        lifetime: z =>
+          z
+            .string()
+            .max(20)
+            .optional()
+            .describe(
+              "How long the order lives, e.g. 7d or 36h; empty: the cluster's default, if any (machinery-order-service#30)",
+            ),
         waitSeconds: z =>
           z
             .number()
@@ -135,6 +143,13 @@ export function createMachineryOrderAction(
             .string()
             .optional()
             .describe('URL of the pull request, once it is open'),
+        expiresAt: z =>
+          z
+            .string()
+            .optional()
+            .describe(
+              'When the order runs out (RFC 3339), if it has a lifetime (machinery-order-service#30)',
+            ),
       },
     },
 
@@ -151,6 +166,8 @@ export function createMachineryOrderAction(
         );
       }
       const { template, parameters, reason, autoMerge } = ctx.input;
+      // An empty form field means "the cluster's default".
+      const lifetime = ctx.input.lifetime?.trim() || undefined;
       // Empty, or the placement marker (the cluster field of a user who
       // does not pick the cluster): send no cluster, the service places it.
       const named = ctx.input.managementCluster?.trim() || undefined;
@@ -176,6 +193,7 @@ export function createMachineryOrderAction(
             ...(managementCluster ? { managementCluster } : {}),
             ...(reason ? { reason } : {}),
             ...(autoMerge ? { autoMerge } : {}),
+            ...(lifetime ? { lifetime } : {}),
           },
         });
       } catch (e) {
@@ -209,6 +227,13 @@ export function createMachineryOrderAction(
         `Order ${id} placed by ${order?.spec?.requestedBy || 'unknown'}${see}`,
       );
       ctx.output('orderId', id);
+      const expiresAt: string | undefined = order?.spec?.lifetime?.expiresAt;
+      if (expiresAt) {
+        ctx.output('expiresAt', expiresAt);
+        ctx.logger.info(
+          `Order ${id} expires ${expiresAt}; it can be extended on its order page`,
+        );
+      }
       if (orderUrl) ctx.output('orderUrl', orderUrl);
       const pageUrl = orderPageUrl(appBaseUrl, id);
       if (pageUrl) ctx.output('orderPageUrl', pageUrl);

@@ -31,6 +31,7 @@ import {
   List,
   ListItem,
   ListItemText,
+  TextField,
   Typography,
 } from '@material-ui/core';
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
@@ -41,12 +42,16 @@ import {
 } from '../../scaffolder/machineryOrder/api';
 import { KEEP_LABELS } from '../catalog/keepLabels';
 import {
+  canExtend,
+  durationText,
+  expiresAtOf,
   isPlatformPart,
   orderIdOf,
   OrderSummary,
   phaseTitle,
   showUsage,
   summarize,
+  untilText,
   usageParts,
 } from './orderStatus';
 import { OrderState, UsageState, useOrder, useOrderUsage } from './useOrder';
@@ -112,6 +117,20 @@ export function statusRows(
   const flux = order.status?.flux?.lastAppliedRevision;
   if (flux) rows['Flux revision'] = flux;
   if (order.spec?.template) rows.Template = order.spec.template;
+  const lifetime = order.spec?.lifetime;
+  if (lifetime?.requested) {
+    let text = durationText(lifetime.requested);
+    text +=
+      lifetime.source === 'default'
+        ? " (the cluster's default)"
+        : ' (as ordered)';
+    if (lifetime.limit) text += `, extendable until ${time(lifetime.limit)}`;
+    const n = lifetime.extensions?.length ?? 0;
+    if (n) text += `, extended ${n}×`;
+    rows.Lifetime = text;
+  }
+  const expires = expiresAtOf(order);
+  if (expires) rows.Expires = `${time(expires)} (${untilText(expires)})`;
   return rows;
 }
 
@@ -221,6 +240,97 @@ export function DismissAction({
   );
 }
 
+/**
+ * "Extend" for an order with a lifetime (machinery-order-service#30):
+ * `POST /api/orders/orders/:id/extend`, empty = by the lifetime it was
+ * ordered with. How far, and whether the user may, is the service's answer
+ * (400, 404, 409), shown as it is.
+ */
+export function ExtendAction({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  const api = useApi(machineryOrderApiRef);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [lifetime, setLifetime] = useState('');
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const id = order.metadata.name;
+  if (!canExtend(order) || !state.token) return null;
+  const token = state.token;
+  const requested = durationText(order.spec?.lifetime?.requested);
+  const limit = order.spec?.lifetime?.limit;
+  const expiring = order.status?.phase === 'TeardownPROpen';
+
+  const extend = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const updated = await api.extendOrder(id, token, {
+        ...(lifetime.trim() ? { lifetime: lifetime.trim() } : {}),
+        resourceVersion: order.metadata.resourceVersion,
+      });
+      if (updated?.metadata?.name) state.replace(updated);
+      setLifetime('');
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Box mt={1}>
+      <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
+        Extend
+      </Button>
+      {problem && (
+        <Typography
+          variant="body2"
+          color="error"
+          role="alert"
+          style={{ marginTop: 8 }}
+        >
+          {problem}
+        </Typography>
+      )}
+      <Dialog open={open} onClose={() => !busy && setOpen(false)}>
+        <DialogTitle>Extend order {id}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            The new lifetime counts from now
+            {limit ? `, up to ${time(limit)} at the latest` : ''}. Empty: by{' '}
+            {requested || 'the lifetime it was ordered with'}.
+            {expiring &&
+              ' The order ran out: the order service closes its teardown pull request, and the order stays.'}
+          </DialogContentText>
+          <TextField
+            id={`extend-lifetime-${id}`}
+            label="Lifetime (e.g. 7d, 36h)"
+            value={lifetime}
+            onChange={e => setLifetime(e.target.value)}
+            fullWidth
+            margin="dense"
+            inputProps={{ maxLength: 20 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button color="primary" onClick={extend} disabled={busy}>
+            Extend order
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
 /** The status card's body for a loaded order. */
 function OrderStatusContent({
   order,
@@ -272,6 +382,7 @@ function OrderStatusContent({
         metadata={statusRows(order, summary, uiLink)}
         options={KEEP_LABELS}
       />
+      <ExtendAction order={order} state={state} />
       <DismissAction order={order} state={state} />
       <Timeline order={order} />
     </>

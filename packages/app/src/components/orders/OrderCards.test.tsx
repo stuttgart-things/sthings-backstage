@@ -69,6 +69,7 @@ async function render(
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
     dismissOrder: jest.fn(),
+    extendOrder: jest.fn(),
     ...api,
   };
   return {
@@ -210,6 +211,58 @@ describe('OrderCards', () => {
     expect(await screen.findByText('Closed')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Dismiss' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the lifetime and extends it (machinery-order-service#30)', async () => {
+    const ready = order('Ready');
+    ready.metadata.resourceVersion = '7';
+    const expiresAt = new Date(
+      Date.now() + 3 * 24 * 3600 * 1000 + 60000,
+    ).toISOString();
+    ready.spec = {
+      ...ready.spec,
+      lifetime: {
+        requested: '168h0m0s',
+        source: 'default',
+        expiresAt,
+        limit: '2027-01-18T10:00:00Z',
+      },
+    };
+    ready.status = { ...ready.status, expiresAt };
+    const extended = order('Ready');
+    const { api } = await render({
+      getOrder: jest.fn(async () => ready),
+      extendOrder: jest.fn(async () => extended),
+    });
+    expect(
+      await screen.findByText(/7d \(the cluster's default\), extendable until/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/\(in 3d\)/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Extend' }));
+    fireEvent.change(screen.getByLabelText('Lifetime (e.g. 7d, 36h)'), {
+      target: { value: ' 10d ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Extend order' }));
+    await waitFor(() =>
+      expect(api.extendOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        lifetime: '10d',
+        resourceVersion: '7',
+      }),
+    );
+  });
+
+  it('offers no extension without a lifetime or during a human teardown', async () => {
+    const td = order('TeardownPROpen');
+    td.spec = {
+      ...td.spec,
+      lifetime: { requested: '24h0m0s', expiresAt: '2030-01-01T00:00:00Z' },
+      teardown: { attempt: 1, requestedBy: 'user:default/dev' },
+    };
+    await render({ getOrder: jest.fn(async () => td) });
+    await screen.findByText('Timeline');
+    expect(
+      screen.queryByRole('button', { name: 'Extend' }),
     ).not.toBeInTheDocument();
   });
 

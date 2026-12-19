@@ -12,6 +12,7 @@
  *   GET /api/orders/orders/:id/watch     its changes (server-sent events)
  *   POST /api/orders/orders/:id/approve  approve it (#329, #331)
  *   POST /api/orders/orders/:id/reject   reject it
+ *   POST /api/orders/orders/:id/extend   extend its lifetime (machinery-order-service#30)
  *
  * `fetchApi` sends the Backstage token in Authorization; the user's
  * ZITADEL access token goes in `X-Order-Token` and is passed per call, so
@@ -120,12 +121,37 @@ export interface DismissInput {
   resourceVersion?: string;
 }
 
+/** Body of an extend (machinery-order-service#30); empty = by the lifetime it was ordered with. */
+export interface ExtendInput {
+  /** New lifetime from now, e.g. 7d. */
+  lifetime?: string;
+  /** New expiry instead, RFC 3339. */
+  until?: string;
+  resourceVersion?: string;
+}
+
+/** An order's lifetime (`spec.lifetime`, machinery-order-service ADR 0008). */
+export interface OrderLifetime {
+  /** Go duration as the service writes it, e.g. 168h0m0s. */
+  requested?: string;
+  /** orderer or default */
+  source?: string;
+  rule?: string;
+  /** RFC 3339 */
+  expiresAt?: string;
+  /** RFC 3339: the latest expiry an extension may reach; unset = none. */
+  limit?: string;
+  extensions?: { by?: string; at?: string; from?: string; to?: string }[];
+}
+
 /** One entry of `status.history`. */
 export interface OrderPhaseTransition {
   phase: string;
   /** RFC 3339 */
   time: string;
   message?: string;
+  /** What happened beyond the phase, e.g. Approved, ExpiryWarning, Extended. */
+  event?: string;
 }
 
 /**
@@ -157,7 +183,9 @@ export interface MachineryOrder {
     };
     /** The approval decision (ADR 0007). */
     decision?: OrderDecision;
-    autoMerge?: { rule?: string };
+    autoMerge?: { rule?: string; expiresAt?: string };
+    /** How long the order lives (machinery-order-service#30). */
+    lifetime?: OrderLifetime;
     /** The teardown request; `decision` is its approval (MOS#101). */
     teardown?: {
       attempt?: number;
@@ -185,6 +213,8 @@ export interface MachineryOrder {
     };
     usage?: { renderedAt?: string };
     history?: OrderPhaseTransition[];
+    /** RFC 3339: when the order runs out (lifetime or auto-merge rule). */
+    expiresAt?: string;
     teardown?: {
       attempt?: number;
       outcome?: string;
@@ -288,6 +318,15 @@ export interface MachineryOrderApi {
     token: string,
     input: DismissInput,
   ): Promise<MachineryOrder>;
+  /**
+   * Moves the expiry of an order with a lifetime later, up to its limit.
+   * The service answers 400 past the limit, 409 without a lifetime.
+   */
+  extendOrder(
+    id: string,
+    token: string,
+    input: ExtendInput,
+  ): Promise<MachineryOrder>;
 }
 
 export const machineryOrderApiRef = createApiRef<MachineryOrderApi>({
@@ -390,6 +429,14 @@ export class MachineryOrderClient implements MachineryOrderApi {
       token,
       input,
     );
+  }
+
+  async extendOrder(
+    id: string,
+    token: string,
+    input: ExtendInput,
+  ): Promise<MachineryOrder> {
+    return this.send(`/orders/${segment(id, 'order ID')}/extend`, token, input);
   }
 
   private async stream(

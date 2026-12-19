@@ -4,12 +4,17 @@ import {
   parseOrderEvents,
 } from '../../scaffolder/machineryOrder/api';
 import {
+  canExtend,
+  durationText,
+  expiresAtOf,
+  EXPIRY_REQUESTER,
   hasOrderId,
   isSettled,
   orderIdOf,
   phaseTitle,
   showUsage,
   summarize,
+  untilText,
   usageParts,
 } from './orderStatus';
 
@@ -199,5 +204,52 @@ describe('parseOrderEvents', () => {
       parseOrderEvents('event: order\ndata: {oops\n\nevent: x\ndata: {}\n\n')
         .events,
     ).toEqual([]);
+  });
+});
+
+describe('lifetime (machinery-order-service#30)', () => {
+  it('writes Go durations in days', () => {
+    expect(durationText('168h0m0s')).toBe('7d');
+    expect(durationText('36h0m0s')).toBe('1d12h');
+    expect(durationText('1h30m0s')).toBe('1h30m');
+    expect(durationText('odd')).toBe('odd');
+  });
+
+  it('says how long until the expiry', () => {
+    const now = Date.parse('2026-12-20T10:00:00Z');
+    expect(untilText('2026-12-27T10:00:00Z', now)).toBe('in 7d');
+    expect(untilText('2026-12-20T15:00:00Z', now)).toBe('in 5h');
+    expect(untilText('2026-12-20T10:12:00Z', now)).toBe('in 12m');
+    expect(untilText('2026-12-20T09:00:00Z', now)).toBe('ran out');
+  });
+
+  it('extends only orders with a lifetime that are not over', () => {
+    const o = (phase: string, extra: any = {}): MachineryOrder => ({
+      metadata: { name: 'ord-1' },
+      spec: {
+        lifetime: { requested: '24h0m0s', expiresAt: '2030-01-01T00:00:00Z' },
+        ...extra,
+      },
+      status: { phase },
+    });
+    expect(canExtend(o('Ready'))).toBe(true);
+    expect(canExtend(o('PROpen'))).toBe(true);
+    expect(canExtend(o('Cancelled'))).toBe(false);
+    expect(canExtend(o('TearingDown'))).toBe(false);
+    expect(
+      canExtend(
+        o('TeardownPROpen', { teardown: { requestedBy: EXPIRY_REQUESTER } }),
+      ),
+    ).toBe(true);
+    expect(
+      canExtend(
+        o('TeardownPROpen', { teardown: { requestedBy: 'user:default/dev' } }),
+      ),
+    ).toBe(false);
+    expect(
+      canExtend({ metadata: { name: 'x' }, status: { phase: 'Ready' } }),
+    ).toBe(false);
+    expect(expiresAtOf(o('Ready'))).toBe('2030-01-01T00:00:00Z');
+    expect(expiresAtOf(o('Failed'))).toBeUndefined();
   });
 });
