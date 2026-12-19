@@ -1,5 +1,10 @@
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
-import { InputError } from '@backstage/errors';
+import {
+  AuthenticationError,
+  ConflictError,
+  InputError,
+  NotAllowedError,
+} from '@backstage/errors';
 import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { errorMessage, ORDER_TOKEN_SECRET, OrderServiceClient } from './client';
 
@@ -22,6 +27,35 @@ export function orderPageUrl(
 ): string | undefined {
   const base = appBaseUrl?.trim().replace(/\/+$/, '');
   return base ? `${base}/orders/${encodeURIComponent(id)}` : undefined;
+}
+
+/**
+ * The error for an order the service refused (#375). 400, 401, 403 and 409
+ * are answers about this order, not faults of Backstage: they get their
+ * @backstage/errors type and a stack of only `<name>: <message>`, because the
+ * scaffolder writes `err.stack` of a failed step into the task log, which the
+ * orderer reads. 5xx and others stay a plain Error with its stack.
+ */
+export function refusalError(status: number, message: string): Error {
+  let err: Error;
+  switch (status) {
+    case 400:
+      err = new InputError(message);
+      break;
+    case 401:
+      err = new AuthenticationError(message);
+      break;
+    case 403:
+      err = new NotAllowedError(message);
+      break;
+    case 409:
+      err = new ConflictError(message);
+      break;
+    default:
+      return new Error(message);
+  }
+  err.stack = `${err.name}: ${err.message}`;
+  return err;
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -155,9 +189,7 @@ export function createMachineryOrderAction(
       }
       if (created.status !== 201) {
         const message = `The order service refused the order (${created.status}): ${errorMessage(created)}`;
-        // Only a 400 is a problem with the input; 401, 403, 5xx are not.
-        if (created.status === 400) throw new InputError(message);
-        throw new Error(message);
+        throw refusalError(created.status, message);
       }
 
       let order = created.body;
