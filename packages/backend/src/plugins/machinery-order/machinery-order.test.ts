@@ -956,6 +956,40 @@ describe('machinery-order:create', () => {
     }
   });
 
+  it.each([
+    [
+      403,
+      'NotAllowedError',
+      { error: 'not allowed', fields: { clusters: 'may not name cluster c1' } },
+    ],
+    [401, 'AuthenticationError', { error: 'invalid token' }],
+    [409, 'ConflictError', { error: 'order exists' }],
+    [400, 'InputError', { error: 'invalid parameters' }],
+  ])(
+    'fails a %i refusal as %s with only the message, no stack (#375)',
+    async (status, name, body) => {
+      const svc = await fakeOrderService({
+        'POST /api/v1/orders': { status, body },
+      });
+      const action = createMachineryOrderAction({
+        client: new OrderServiceClient({ baseUrl: svc.url }),
+      });
+      const { ctx } = context(input, { orderToken: TOKEN });
+      try {
+        const err = await action.handler(ctx).catch(e => e);
+        expect(err.name).toBe(name);
+        expect(err.message).toMatch(
+          new RegExp(`^The order service refused the order \\(${status}\\): `),
+        );
+        // The scaffolder logs String(err.stack) of a failed step.
+        expect(String(err.stack)).toBe(`${name}: ${err.message}`);
+        expect(String(err.stack)).not.toMatch(/\n\s+at /);
+      } finally {
+        svc.close();
+      }
+    },
+  );
+
   it('fails with a plain error, not an input error, on other statuses', async () => {
     const svc = await fakeOrderService({
       'POST /api/v1/orders': { status: 503, body: { error: 'idp down' } },
@@ -970,6 +1004,8 @@ describe('machinery-order:create', () => {
       expect(err.message).toMatch(
         /refused the order \(503\): the identity provider or the order service is unavailable/,
       );
+      // A fault of the service keeps its stack.
+      expect(String(err.stack)).toMatch(/\n\s+at /);
     } finally {
       svc.close();
     }
