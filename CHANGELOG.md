@@ -1,3 +1,10 @@
+# [1.65.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.64.0...v1.65.0) (2026-12-20)
+
+
+### Features
+
+* **orders:** My orders page, local times and current expiry (machinery-order-service[#117](https://github.com/stuttgart-things/sthings-backstage/issues/117)) ([#380](https://github.com/stuttgart-things/sthings-backstage/issues/380)) ([2479ddb](https://github.com/stuttgart-things/sthings-backstage/commit/2479ddb449ba5f5465c651565847a581df0c305d))
+
 # [1.64.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.63.0...v1.64.0) (2026-12-20)
 
 
