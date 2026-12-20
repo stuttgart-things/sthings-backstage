@@ -70,7 +70,7 @@ import { catalogUnprocessedEntitiesPlugin } from '@backstage/plugin-catalog-unpr
 import { NotificationsPage } from '@backstage/plugin-notifications';
 import { AnnouncementsPage } from '@backstage-community/plugin-announcements';
 import { OfferingsPage } from './components/offerings/OfferingsPage';
-import { OrderPage } from './components/orders';
+import { MyOrdersPage, OrderPage } from './components/orders';
 import { ApprovalsPage } from './components/approvals';
 import { RequirePermission } from '@backstage/plugin-permission-react';
 import { SignalsDisplay } from '@backstage/plugin-signals';
@@ -200,6 +200,8 @@ const routes = (
     <Route path="/announcements" element={<AnnouncementsPage />} />
     <Route path="/offerings" element={<OfferingsPage />} />
     {/* Status and "How to use" of one order by ID (#357); machinery-order:create links here. */}
+    {/* The user's orders, each linked to its page (machinery-order-service#117). */}
+    <Route path="/orders" element={<MyOrdersPage />} />
     <Route path="/orders/:orderId" element={<OrderPage />} />
     {/* Orders the user may approve, Approve/Reject through the order service (#331). */}
     <Route path="/approvals" element={<ApprovalsPage />} />

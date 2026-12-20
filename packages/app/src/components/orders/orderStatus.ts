@@ -294,8 +294,12 @@ export function durationText(goDuration: string | undefined): string {
 }
 
 /**
- * When the order runs out (machinery-order-service#30): `status.expiresAt`,
- * else its lifetime's; undefined when it does not, or no longer can.
+ * When the order runs out (machinery-order-service#30): the earlier of its
+ * lifetime and its auto-merge rule's maxLifetime, as the service computes
+ * it; `status.expiresAt` only without either. Both are in the spec, so an
+ * extension shows at once, before the controller updates the status
+ * (machinery-order-service#117). Undefined when it does not run out, or no
+ * longer can.
  */
 export function expiresAtOf(order: MachineryOrder): string | undefined {
   const phase = order.status?.phase;
@@ -307,20 +311,45 @@ export function expiresAtOf(order: MachineryOrder): string | undefined {
   ) {
     return undefined;
   }
-  return order.status?.expiresAt ?? order.spec?.lifetime?.expiresAt;
+  const candidates = [
+    order.spec?.lifetime?.expiresAt,
+    order.spec?.autoMerge?.expiresAt,
+  ].filter((v): v is string => !!v && !Number.isNaN(Date.parse(v)));
+  if (!candidates.length) return order.status?.expiresAt;
+  return candidates.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a));
 }
 
-/** "in 6d", "in 5h", "in 12m", or "ran out", relative to now. */
+/**
+ * "in 7d", "in 5h", "in 12m", or "ran out", relative to now; rounded to the
+ * nearest unit, so a 7d order reads "in 7d" right after the order.
+ */
 export function untilText(iso: string, now: number = Date.now()): string {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return '';
   const d = t - now;
   if (d <= 0) return 'ran out';
-  const minutes = Math.floor(d / 60000);
-  if (minutes < 60) return `in ${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `in ${hours}h`;
-  return `in ${Math.floor(hours / 24)}d`;
+  if (d < 3_600_000) return `in ${Math.max(1, Math.round(d / 60_000))}m`;
+  if (d < 48 * 3_600_000) return `in ${Math.round(d / 3_600_000)}h`;
+  return `in ${Math.round(d / 86_400_000)}d`;
+}
+
+const RFC3339_UTC = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
+
+/**
+ * The service writes times into its messages as RFC 3339 UTC
+ * (`…extended to 2026-12-20T20:06:37Z`). Shown next to local times they read
+ * like an hour's difference (machinery-order-service#117), so they are shown
+ * in the same local format. `format` is `toLocaleString` unless a test
+ * passes another.
+ */
+export function localTimes(
+  text: string,
+  format: (d: Date) => string = d => d.toLocaleString(),
+): string {
+  return text.replace(RFC3339_UTC, iso => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : format(d);
+  });
 }
 
 /** Who asks for the teardown of an expired order. */
