@@ -1,3 +1,10 @@
+# [1.63.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.62.1...v1.63.0) (2026-12-20)
+
+
+### Features
+
+* **machinery-order:** order lifetime: action input, extend route, expiry and Extend on the order card ([#377](https://github.com/stuttgart-things/sthings-backstage/issues/377)) ([3e57f28](https://github.com/stuttgart-things/sthings-backstage/commit/3e57f289910476c4bb6927945f0dc2412d7b47a8))
+
 ## [1.62.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.62.0...v1.62.1) (2026-12-19)
 
 
