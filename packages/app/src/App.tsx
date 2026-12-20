@@ -28,6 +28,7 @@ import { Root } from './components/Root';
 import { searchPage } from './components/search/SearchPage';
 import {
   MachineryClaimPickerFieldExtension,
+  VmResizeSummaryFieldExtension,
   MachineryOrderClusterPickerFieldExtension,
   MachineryOrderParametersFieldExtension,
   MachineryOrderTemplatePickerFieldExtension,
@@ -174,6 +175,7 @@ const routes = (
     >
       <ScaffolderFieldExtensions>
         <MachineryClaimPickerFieldExtension />
+        <VmResizeSummaryFieldExtension />
         <OrderOwnerPickerFieldExtension />
         <MachineryOrderTemplatePickerFieldExtension />
         <MachineryOrderClusterPickerFieldExtension />

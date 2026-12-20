@@ -129,3 +129,27 @@ shows the raw JSON.
   "managementCluster": "machinery"
 }
 ```
+
+### infoFields and the resize summary (#378)
+
+From machinery#130 on, `GET /api/v1/resources` also returns the kind's
+configured `infoFields` (for the VM kinds `CPU`, `Memory`, `Disk`; the
+`Disk` entry comes with flux#1215). The picker shows them under *Claim
+Details* and stores them as `infoFields` in its value -- declare the key with
+`ui:backstage: { review: { show: false } }` in a `type: object` field. An
+older machinery serves none, and the key is left out.
+
+`VmResizeSummary` is a display field for *Resize a VM*: it reads `claim`,
+`size`, `reboot` and `reboot_at` from the form (other names via
+`ui:options` `claimField`, `sizeField`, `rebootField`, `rebootAtField`) and
+shows a yellow warning with the current → new size and the concrete window in
+which the one-shot run restarts the VM (Europe/Berlin), as
+`hack/claim-change.py window()` computes it when the request is sent. It
+stores one line for the review page; the steps need not use it.
+
+```yaml
+summary:
+  title: What happens
+  type: string
+  ui:field: VmResizeSummary
+```

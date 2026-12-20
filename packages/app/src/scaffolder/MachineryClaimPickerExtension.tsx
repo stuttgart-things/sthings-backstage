@@ -30,6 +30,8 @@ export interface MachineryResource {
   statusMessage?: string;
   creationTimestamp?: string;
   annotations?: Record<string, string>;
+  /** The kind's configured infoFields by label (machinery#130), e.g. CPU, Memory, Disk. */
+  infoFields?: Record<string, string>;
 }
 
 /** What the field stores: everything a deletion step needs. */
@@ -40,6 +42,11 @@ export interface PickedClaim {
   namespace: string;
   sourcePath: string;
   managementCluster: string;
+  /**
+   * machinery's infoFields when it serves them (machinery#130): the resize
+   * form reads the VM's current CPU, Memory and Disk from here (#378).
+   */
+  infoFields?: Record<string, string>;
 }
 
 interface PickerOptions {
@@ -244,6 +251,7 @@ export const MachineryClaimPickerExtension = ({
       namespace: r.namespace ?? '',
       sourcePath: sourcePathOf(r),
       managementCluster: r.annotations?.[MANAGEMENT_CLUSTER] ?? '',
+      ...(r.infoFields && Object.keys(r.infoFields).length > 0 ? { infoFields: r.infoFields } : {}),
     };
     onChange(asObject ? value : JSON.stringify(value));
   };
@@ -333,6 +341,12 @@ export const MachineryClaimPickerExtension = ({
           <Typography variant="body2" color="textSecondary">
             <strong>File:</strong> {picked.sourcePath}
           </Typography>
+          {selected?.infoFields &&
+            Object.entries(selected.infoFields).map(([infoLabel, value]) => (
+              <Typography key={infoLabel} variant="body2" color="textSecondary">
+                <strong>{infoLabel}:</strong> {value}
+              </Typography>
+            ))}
           {selected?.creationTimestamp && (
             <Typography variant="body2" color="textSecondary">
               <strong>Created:</strong> {selected.creationTimestamp}

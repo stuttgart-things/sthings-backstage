@@ -11,6 +11,16 @@ export const MachineryClaimPickerFieldExtension = scaffolderPlugin.provide(
   }),
 );
 
+// Resize a VM: current -> new size and the concrete restart window (#378)
+import { VmResizeSummary } from './vmResize/VmResizeSummary';
+
+export const VmResizeSummaryFieldExtension = scaffolderPlugin.provide(
+  createScaffolderFieldExtension({
+    name: 'VmResizeSummary',
+    component: VmResizeSummary,
+  }),
+);
+
 // Order owner: "for whom?" -- the signed-in user or one of their groups
 import { OrderOwnerPickerExtension } from './OrderOwnerPickerExtension';
 
