@@ -1,3 +1,10 @@
+# [1.64.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.63.0...v1.64.0) (2026-12-20)
+
+
+### Features
+
+* **scaffolder:** resize summary with current -> new size and restart date ([#378](https://github.com/stuttgart-things/sthings-backstage/issues/378)) ([#379](https://github.com/stuttgart-things/sthings-backstage/issues/379)) ([16c8464](https://github.com/stuttgart-things/sthings-backstage/commit/16c8464e8aa0553c0d0a5d7a5f71f35c2dfd7add)), closes [machinery#130](https://github.com/machinery/issues/130)
+
 # [1.63.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.62.1...v1.63.0) (2026-12-20)
 
 
