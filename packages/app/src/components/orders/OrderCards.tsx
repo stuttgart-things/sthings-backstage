@@ -46,6 +46,7 @@ import {
   durationText,
   expiresAtOf,
   isPlatformPart,
+  localTimes,
   orderIdOf,
   OrderSummary,
   phaseTitle,
@@ -147,7 +148,7 @@ function Timeline({ order }: { order: MachineryOrder }) {
           <ListItem key={`${h.phase}-${h.time}-${i}`} disableGutters>
             <ListItemText
               primary={`${time(h.time)} · ${phaseTitle(h.phase)}`}
-              secondary={h.message}
+              secondary={h.message ? localTimes(h.message) : h.message}
             />
           </ListItem>
         ))}

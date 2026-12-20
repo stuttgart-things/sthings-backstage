@@ -36,6 +36,7 @@ import { configApiRef, useApi } from '@backstage/core-plugin-api';
 import { SidebarAskAi } from '../askAi';
 import BuildIcon from '@material-ui/icons/Build';
 import ApprovalIcon from '@material-ui/icons/AssignmentTurnedIn';
+import OrdersIcon from '@material-ui/icons/ListAlt';
 import { usePermission } from '@backstage/plugin-permission-react';
 import { devToolsAdministerPermission } from '@backstage/plugin-devtools-common';
 
@@ -92,6 +93,15 @@ const ApprovalsSidebarItem = () => {
   return <SidebarItem icon={ApprovalIcon} to="approvals" text="Approvals" />;
 };
 
+/** My orders (machinery-order-service#117), next to Approvals. */
+const OrdersSidebarItem = () => {
+  const config = useApi(configApiRef);
+  if (!config.getOptionalString('machineryOrder.zitadelProjectId')) {
+    return null;
+  }
+  return <SidebarItem icon={OrdersIcon} to="orders" text="My orders" />;
+};
+
 const DevToolsSidebarItem = () => {
   const { allowed } = usePermission({
     permission: devToolsAdministerPermission,
@@ -123,6 +133,7 @@ export const Root = ({ children }: PropsWithChildren<{}>) => (
         <SidebarItem icon={ExtensionIcon} to="api-docs" text="APIs" />
         <SidebarItem icon={LibraryBooks} to="docs" text="Docs" />
         <SidebarItem icon={CreateComponentIcon} to="create" text="Create..." />
+        <OrdersSidebarItem />
         <ApprovalsSidebarItem />
         <SidebarItem
           icon={AnnouncementIcon}

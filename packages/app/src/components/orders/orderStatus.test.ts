@@ -14,6 +14,7 @@ import {
   phaseTitle,
   showUsage,
   summarize,
+  localTimes,
   untilText,
   usageParts,
 } from './orderStatus';
@@ -221,6 +222,41 @@ describe('lifetime (machinery-order-service#30)', () => {
     expect(untilText('2026-12-20T15:00:00Z', now)).toBe('in 5h');
     expect(untilText('2026-12-20T10:12:00Z', now)).toBe('in 12m');
     expect(untilText('2026-12-20T09:00:00Z', now)).toBe('ran out');
+    // rounded, not cut: a 7d order right after the order (#117)
+    expect(untilText('2026-12-27T09:59:00Z', now)).toBe('in 7d');
+  });
+
+  it('reads the expiry from the spec before the status (#117)', () => {
+    const o: MachineryOrder = {
+      metadata: { name: 'ord-1' },
+      spec: {
+        lifetime: { requested: '20m0s', expiresAt: '2026-12-20T20:06:37Z' },
+      },
+      // not yet updated by the controller after the extension
+      status: { phase: 'Ready', expiresAt: '2026-12-20T19:31:38Z' },
+    };
+    expect(expiresAtOf(o)).toBe('2026-12-20T20:06:37Z');
+    o.spec!.autoMerge = { rule: 'ttl', expiresAt: '2026-12-20T20:00:00Z' };
+    expect(expiresAtOf(o)).toBe('2026-12-20T20:00:00Z');
+    expect(
+      expiresAtOf({
+        metadata: { name: 'x' },
+        status: { phase: 'Ready', expiresAt: '2026-12-20T19:31:38Z' },
+      }),
+    ).toBe('2026-12-20T19:31:38Z');
+  });
+
+  it('shows the times in messages like the other times (#117)', () => {
+    const fmt = (d: Date) => `L(${d.toISOString()})`;
+    expect(
+      localTimes(
+        'lifetime extended by user:default/mcfly to 2026-12-20T20:06:37Z (was 2026-12-20T19:38:18Z)',
+        fmt,
+      ),
+    ).toBe(
+      'lifetime extended by user:default/mcfly to L(2026-12-20T20:06:37.000Z) (was L(2026-12-20T19:38:18.000Z))',
+    );
+    expect(localTimes('no time here', fmt)).toBe('no time here');
   });
 
   it('extends only orders with a lifetime that are not over', () => {

@@ -18,6 +18,7 @@ import { useApi } from '@backstage/core-plugin-api';
 import {
   MachineryOrder,
   machineryOrderApiRef,
+  OrderListQuery,
 } from '../../scaffolder/machineryOrder/api';
 import { isMachineryOrderError } from '../../scaffolder/machineryOrder/errors';
 import { useOrderToken } from '../../scaffolder/machineryOrder/useOrderToken';
@@ -56,7 +57,19 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+const APPROVABLE: OrderListQuery = { approvable: true };
+
+/** The orders the user may approve now. */
 export function useApprovals(): ApprovalsState {
+  return useOrderList(APPROVABLE);
+}
+
+/**
+ * The orders of `query`, kept live as described above; `/orders` (My
+ * orders, machinery-order-service#117) reads `{ mine: true }` or all the
+ * user may see. Pass a stable query object (a constant or a memo).
+ */
+export function useOrderList(query: OrderListQuery): ApprovalsState {
   const api = useApi(machineryOrderApiRef);
   const auth = useOrderToken();
   const { token, rejectToken } = auth;
@@ -76,7 +89,7 @@ export function useApprovals(): ApprovalsState {
 
     const load = async (): Promise<'ok' | 'stop' | 'retry'> => {
       try {
-        const list = await api.listOrders(token, { approvable: true });
+        const list = await api.listOrders(token, query);
         if (signal.aborted) return 'stop';
         setState(s => ({
           ...s,
@@ -147,7 +160,7 @@ export function useApprovals(): ApprovalsState {
       abort.abort();
       reloadRef.current = () => {};
     };
-  }, [api, token, rejectToken]);
+  }, [api, token, rejectToken, query]);
 
   const reload = useCallback(() => reloadRef.current(), []);
 
