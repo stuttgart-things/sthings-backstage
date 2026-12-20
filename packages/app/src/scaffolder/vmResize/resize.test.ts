@@ -144,7 +144,26 @@ describe('summarize', () => {
       'The VM is restarted and its filesystems grown on Sun, 20 Dec 2026, 19:00 – 22:00, Europe/Berlin time. ' +
         'If the pull request is merged after Sun, 20 Dec 2026, 22:00, nothing runs in the VM.',
     );
-    expect(s.line).toContain('run Sun, 20 Dec 2026, 19:00 – 22:00');
+    expect(s.line).toContain(
+      '; run Sun, 20 Dec 2026, 19:00 – 22:00 if sent before Sun, 20 Dec 2026, 22:00, else Mon, 21 Dec 2026, 19:00 – 22:00',
+    );
+  });
+
+  it('evening inside the window: says how many minutes are left for the merge', () => {
+    const s = summarize(
+      { ...proxmox, size: 'medium', reboot: 'evening' },
+      new Date('2026-12-20T20:55:00Z'),
+    )!;
+    expect(s.restart).toContain(
+      "tonight's window is already open and ends at Sun, 20 Dec 2026, 22:00",
+    );
+    expect(s.restart).toContain('Only 5 min are left for the merge');
+    expect(
+      summarize(
+        { ...proxmox, size: 'medium', reboot: 'evening' },
+        new Date('2026-12-20T18:30:00Z'),
+      )!.restart,
+    ).toContain('Only 2 h 30 min are left');
   });
 
   it('now: says by when the merge has to happen', () => {
