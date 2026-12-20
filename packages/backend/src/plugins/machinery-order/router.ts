@@ -52,6 +52,38 @@ export function dismissBody(
   return { body: { resourceVersion: v } };
 }
 
+/** A lifetime as the service reads it: 7d, 36h, 2w, 1d12h, 90m. */
+const LIFETIME = /^[0-9]{1,4}[wdhms]([0-9]{1,4}[dhms]){0,3}$/;
+
+/**
+ * The body of an extend for the service (machinery-order-service#30):
+ * `lifetime` (from now) or `until` (RFC 3339), both optional, and
+ * `resourceVersion`. The service checks the limits.
+ */
+export function extendBody(
+  body: unknown,
+): { body: Record<string, string> } | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const out: Record<string, string> = {};
+  for (const key of ['lifetime', 'until', 'resourceVersion']) {
+    const v = b[key];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string') return { error: `${key} must be a string` };
+    out[key] = v.trim();
+  }
+  if (out.lifetime && out.until) return { error: 'give lifetime or until' };
+  if (out.lifetime && !LIFETIME.test(out.lifetime)) {
+    return { error: 'lifetime: e.g. 7d, 36h or 2w' };
+  }
+  if (out.until && Number.isNaN(Date.parse(out.until))) {
+    return { error: 'until must be an RFC 3339 time' };
+  }
+  return { body: out };
+}
+
 /** The service's limit for a comment or reason (internal/api/approval.go). */
 export const MAX_DECISION_TEXT = 500;
 
@@ -114,6 +146,8 @@ export function decisionBody(
  *   POST /orders/:id/reject   reject it ({reason, resourceVersion?})
  *   POST /orders/:id/dismiss  close a Failed/Cancelled order ({resourceVersion?});
  *                             the service checks that nothing of it is left (#368)
+ *   POST /orders/:id/extend   extend its lifetime ({lifetime?|until?, resourceVersion?},
+ *                             machinery-order-service#30)
  *
  * Backstage decides nothing itself: who may approve, and whether the order
  * still can be, is the order service's answer (403, 409), passed through
@@ -239,7 +273,7 @@ export function createOrdersRouter(
 
   const decide =
     (
-      verb: 'approve' | 'reject' | 'dismiss',
+      verb: 'approve' | 'reject' | 'dismiss' | 'extend',
       shape: (
         body: unknown,
       ) => { body: Record<string, string> } | { error: string },
@@ -280,6 +314,9 @@ export function createOrdersRouter(
   // Whether anything of the order is left is the service's check (409 with
   // the reason); whose order it is, too (403).
   router.post('/orders/:id/dismiss', json, decide('dismiss', dismissBody));
+  // How far is the service's answer (400 past the limit, 409 without a
+  // lifetime); who may, too (404 for an order the user may not see).
+  router.post('/orders/:id/extend', json, decide('extend', extendBody));
 
   /**
    * The order's changes as server-sent events: `event: order` with the

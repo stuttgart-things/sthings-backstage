@@ -272,3 +272,71 @@ export function showUsage(
 export function isPlatformPart(part: OrderUsagePart): boolean {
   return part.audience === 'platform';
 }
+
+/**
+ * A Go duration as the service writes it (168h0m0s) in days where it can:
+ * 7d, 1d12h, 1h30m. Anything else as it is.
+ */
+export function durationText(goDuration: string | undefined): string {
+  if (!goDuration) return '';
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(goDuration);
+  if (!m || goDuration === '') return goDuration;
+  const hours = Number(m[1] ?? 0);
+  const minutes = Number(m[2] ?? 0);
+  const seconds = Number(m[3] ?? 0);
+  const days = Math.floor(hours / 24);
+  const h = hours % 24;
+  let out = days ? `${days}d` : '';
+  if (h) out += `${h}h`;
+  if (minutes) out += `${minutes}m`;
+  if (seconds) out += `${seconds}s`;
+  return out || goDuration;
+}
+
+/**
+ * When the order runs out (machinery-order-service#30): `status.expiresAt`,
+ * else its lifetime's; undefined when it does not, or no longer can.
+ */
+export function expiresAtOf(order: MachineryOrder): string | undefined {
+  const phase = order.status?.phase;
+  if (
+    phase === 'Cancelled' ||
+    phase === 'Failed' ||
+    phase === 'Dismissed' ||
+    order.status?.teardown?.outcome === 'Deleted'
+  ) {
+    return undefined;
+  }
+  return order.status?.expiresAt ?? order.spec?.lifetime?.expiresAt;
+}
+
+/** "in 6d", "in 5h", "in 12m", or "ran out", relative to now. */
+export function untilText(iso: string, now: number = Date.now()): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const d = t - now;
+  if (d <= 0) return 'ran out';
+  const minutes = Math.floor(d / 60000);
+  if (minutes < 60) return `in ${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `in ${hours}h`;
+  return `in ${Math.floor(hours / 24)}d`;
+}
+
+/** Who asks for the teardown of an expired order. */
+export const EXPIRY_REQUESTER = 'service:machinery-order-service';
+
+/**
+ * Whether the user may try to extend the order: it has a lifetime, is not
+ * over or being torn down by a person. The service decides the rest (who,
+ * how far).
+ */
+export function canExtend(order: MachineryOrder): boolean {
+  if (!order.spec?.lifetime || !expiresAtOf(order)) return false;
+  const phase = order.status?.phase;
+  if (phase === 'TearingDown') return false;
+  if (phase === 'TeardownPROpen') {
+    return order.spec?.teardown?.requestedBy === EXPIRY_REQUESTER;
+  }
+  return true;
+}

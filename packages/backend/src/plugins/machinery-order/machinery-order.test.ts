@@ -4,7 +4,12 @@ import { AddressInfo } from 'node:net';
 import { MANAGEMENT_CLUSTER_PLACED_BY_SERVICE } from '@stuttgart-things/backstage-plugin-sthings-common';
 import { createMachineryOrderAction } from './action';
 import { errorMessage, OrderServiceClient } from './client';
-import { createOrdersRouter, decisionBody, listQuery } from './router';
+import {
+  createOrdersRouter,
+  decisionBody,
+  extendBody,
+  listQuery,
+} from './router';
 import { filterBlock, splitBlocks } from './sse';
 
 const TOKEN = 'zitadel-access-token-of-the-user';
@@ -520,6 +525,62 @@ describe('approvals (#329)', () => {
     }
   });
 
+  it('extends with the order token and checks the body (machinery-order-service#30)', async () => {
+    expect(extendBody({ lifetime: ' 7d ', by: 'x' })).toEqual({
+      body: { lifetime: '7d' },
+    });
+    expect(extendBody({ lifetime: '1d12h', resourceVersion: '3' })).toEqual({
+      body: { lifetime: '1d12h', resourceVersion: '3' },
+    });
+    expect(extendBody({})).toEqual({ body: {} });
+    expect(extendBody({ lifetime: '' })).toEqual({ body: {} });
+    expect(extendBody({ lifetime: 'soon' })).toEqual({
+      error: 'lifetime: e.g. 7d, 36h or 2w',
+    });
+    expect(
+      extendBody({ lifetime: '7d', until: '2027-01-01T00:00:00Z' }),
+    ).toEqual({
+      error: 'give lifetime or until',
+    });
+    expect(extendBody({ until: 'tomorrow' })).toEqual({
+      error: 'until must be an RFC 3339 time',
+    });
+    expect(extendBody({ lifetime: 7 })).toEqual({
+      error: 'lifetime must be a string',
+    });
+
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders/ord-1/extend': { status: 200, body: order('Ready') },
+      'POST /api/v1/orders/ord-2/extend': {
+        status: 400,
+        body: {
+          error:
+            'lifetime: the order may live until 2027-01-18T10:00:00Z at the latest',
+        },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      expect(
+        (await post(`${s.url}/orders/ord-1/extend`, { lifetime: '7d' })).status,
+      ).toBe(200);
+      const past = await post(`${s.url}/orders/ord-2/extend`, {});
+      expect(past.status).toBe(400);
+      expect((await past.json()).error).toContain('at the latest');
+      expect(
+        (await post(`${s.url}/orders/ord-1/extend`, { lifetime: 'x' })).status,
+      ).toBe(400);
+      expect(svc.seen.map(x => [x.path, x.body])).toEqual([
+        ['/api/v1/orders/ord-1/extend', { lifetime: '7d' }],
+        ['/api/v1/orders/ord-2/extend', {}],
+      ]);
+      expect(svc.seen[0].authorization).toBe(`Bearer ${TOKEN}`);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
   it('refuses a reject without reason, an invalid id and a missing token without calling the service', async () => {
     const svc = await fakeOrderService({});
     const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
@@ -794,6 +855,48 @@ describe('machinery-order:create', () => {
       expect(log).toContain('https://orders.example/ui/orders/ord-1');
     } finally {
       svc.close();
+    }
+  });
+
+  it('sends a lifetime and outputs the expiry (machinery-order-service#30)', async () => {
+    const placed: any = order('Ordered');
+    placed.spec.lifetime = {
+      requested: '168h0m0s',
+      expiresAt: '2026-12-27T10:00:00Z',
+    };
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: placed },
+    });
+    const action = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc.url }),
+    });
+    const { ctx, outputs } = context(
+      { ...input, lifetime: ' 7d ', waitSeconds: 0 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action.handler(ctx);
+      expect(svc.seen[0].body).toEqual({ ...input, lifetime: '7d' });
+      expect(outputs.expiresAt).toBe('2026-12-27T10:00:00Z');
+    } finally {
+      svc.close();
+    }
+    // empty: the cluster's default, nothing sent
+    const svc2 = await fakeOrderService({
+      'POST /api/v1/orders': { status: 201, body: order('Ordered') },
+    });
+    const action2 = createMachineryOrderAction({
+      client: new OrderServiceClient({ baseUrl: svc2.url }),
+    });
+    const c2 = context(
+      { ...input, lifetime: '', waitSeconds: 0 },
+      { orderToken: TOKEN },
+    );
+    try {
+      await action2.handler(c2.ctx);
+      expect(svc2.seen[0].body).not.toHaveProperty('lifetime');
+    } finally {
+      svc2.close();
     }
   });
 

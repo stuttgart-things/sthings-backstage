@@ -98,6 +98,7 @@ async function render(api: Partial<MachineryOrderApi>, path = '/approvals') {
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
     dismissOrder: jest.fn(),
+    extendOrder: jest.fn(),
     ...api,
   };
   await renderInTestApp(
