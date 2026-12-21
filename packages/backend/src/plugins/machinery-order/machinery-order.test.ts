@@ -7,6 +7,7 @@ import { errorMessage, OrderServiceClient } from './client';
 import {
   createOrdersRouter,
   decisionBody,
+  changeBody,
   extendBody,
   listQuery,
 } from './router';
@@ -575,6 +576,46 @@ describe('approvals (#329)', () => {
         ['/api/v1/orders/ord-2/extend', {}],
       ]);
       expect(svc.seen[0].authorization).toBe(`Bearer ${TOKEN}`);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('passes a change on to the service (machinery-order-service#67)', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders/ord-1/change': { status: 202, body: order('Ready') },
+      'POST /api/v1/orders/ord-2/change': {
+        status: 400,
+        body: { error: 'name cannot be changed (changeable: size)' },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      expect(
+        (
+          await post(`${s.url}/orders/ord-1/change`, {
+            parameters: { size: 'large' },
+            reason: 'more',
+            autoMerge: true,
+          })
+        ).status,
+      ).toBe(202);
+      const refused = await post(`${s.url}/orders/ord-2/change`, {
+        parameters: { name: 'x' },
+      });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error).toContain('changeable: size');
+      expect(
+        (await post(`${s.url}/orders/ord-1/change`, { parameters: {} })).status,
+      ).toBe(400);
+      expect(svc.seen.map(x => [x.path, x.body])).toEqual([
+        [
+          '/api/v1/orders/ord-1/change',
+          { parameters: { size: 'large' }, reason: 'more' },
+        ],
+        ['/api/v1/orders/ord-2/change', { parameters: { name: 'x' } }],
+      ]);
     } finally {
       s.close();
       svc.close();
@@ -1262,5 +1303,65 @@ describe('machinery-order:create', () => {
     const action = createMachineryOrderAction({ client: undefined });
     const { ctx } = context(input, { orderToken: TOKEN });
     await expect(action.handler(ctx)).rejects.toThrow(/machineryOrder.baseUrl/);
+  });
+});
+
+describe('changeBody (machinery-order-service#67)', () => {
+  it('passes parameters, reason and resourceVersion, nothing else', () => {
+    expect(
+      changeBody({
+        parameters: { size: 'large', cpu: 4, hot: true },
+        reason: ' more ',
+        resourceVersion: '3',
+        autoMerge: true,
+        requestedBy: 'user:default/x',
+      }),
+    ).toEqual({
+      body: {
+        parameters: { size: 'large', cpu: 4, hot: true },
+        reason: 'more',
+        resourceVersion: '3',
+      },
+    });
+  });
+
+  it('refuses what the service would not take', () => {
+    expect(changeBody({})).toEqual({
+      error: 'parameters: an object of the parameters to change',
+    });
+    expect(changeBody({ parameters: {} })).toEqual({
+      error: 'parameters: name at least one parameter to change',
+    });
+    expect(changeBody({ parameters: { size: { a: 1 } } })).toEqual({
+      error: 'parameters.size: a string, number or boolean',
+    });
+    expect(changeBody({ parameters: { '../x': 'a' } })).toEqual({
+      error: 'parameters: invalid name ../x',
+    });
+    expect(
+      changeBody({ parameters: { size: 'l' }, reason: 'x'.repeat(501) }),
+    ).toEqual({ error: 'reason: at most 500 characters' });
+    expect(changeBody({ parameters: { size: 'l' }, reboot: 'later' })).toEqual({
+      error: 'reboot: one of now, evening, at, none',
+    });
+    expect(
+      changeBody({ parameters: { size: 'l' }, reboot: 'at', rebootAt: 'x' }),
+    ).toEqual({ error: 'rebootAt: an RFC 3339 time' });
+  });
+
+  it('passes the resize run window (ADR 0009)', () => {
+    expect(
+      changeBody({
+        parameters: { size: 'large' },
+        reboot: 'at',
+        rebootAt: '2026-12-22T07:30:00+01:00',
+      }),
+    ).toEqual({
+      body: {
+        parameters: { size: 'large' },
+        reboot: 'at',
+        rebootAt: '2026-12-22T06:30:00Z',
+      },
+    });
   });
 });

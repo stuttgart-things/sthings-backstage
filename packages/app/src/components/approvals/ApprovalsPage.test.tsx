@@ -105,6 +105,7 @@ async function render(
     rejectOrder: jest.fn(),
     dismissOrder: jest.fn(),
     extendOrder: jest.fn(),
+    changeOrder: jest.fn(),
     ...api,
   };
   await renderInTestApp(

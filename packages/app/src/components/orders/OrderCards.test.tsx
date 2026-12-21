@@ -15,7 +15,7 @@ import {
   WatchOrderOptions,
 } from '../../scaffolder/machineryOrder/api';
 import { toMachineryOrderError } from '../../scaffolder/machineryOrder/errors';
-import { EntityOrderCards, OrderCards } from './OrderCards';
+import { EntityOrderCards, OrderCards, runText } from './OrderCards';
 
 const TOKEN = 'zitadel-token';
 
@@ -70,6 +70,7 @@ async function render(
     rejectOrder: jest.fn(),
     dismissOrder: jest.fn(),
     extendOrder: jest.fn(),
+    changeOrder: jest.fn(),
     ...api,
   };
   return {
@@ -250,6 +251,168 @@ describe('OrderCards', () => {
         resourceVersion: '7',
       }),
     );
+  });
+
+  it('changes a Ready order: only the changed values are sent (MOS#67)', async () => {
+    const ready = order('Ready');
+    ready.metadata.resourceVersion = '9';
+    ready.spec = {
+      template: 'vm',
+      parameters: { name: 'web', size: 'small' },
+      rendered: { parameters: { name: 'web', size: 'small', cpu: 2 } },
+      revisions: [
+        {
+          attempt: 1,
+          rendered: { parameters: { name: 'web', size: 'medium', cpu: 2 } },
+        },
+      ],
+      change: { attempt: 1, parameters: { size: 'medium' } },
+    };
+    ready.status = {
+      ...ready.status,
+      revision: 1,
+      change: { attempt: 1, outcome: 'Changed' },
+    };
+    const { api } = await render({
+      getOrder: jest.fn(async () => ready),
+      getTemplate: jest.fn(async () => ({
+        metadata: { name: 'vm' },
+        spec: {
+          type: 'vm',
+          source: 'x',
+          parameters: [
+            { name: 'name', type: 'string' },
+            {
+              name: 'size',
+              type: 'string',
+              enum: ['small', 'medium', 'large'],
+              changeable: true,
+            },
+            { name: 'cpu', type: 'number', changeable: true },
+            { name: 'lab', type: 'string', changeable: true, fixed: true },
+          ],
+        },
+        managementClusters: [],
+      })),
+      changeOrder: jest.fn(async () => {
+        const o = order('Ready');
+        o.spec = {
+          template: 'vm',
+          change: { attempt: 2, parameters: { cpu: 4 } },
+        };
+        return o;
+      }),
+    });
+    expect(
+      await screen.findByText('size = medium (changed)'),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
+    expect(await screen.findByText('Now: medium')).toBeInTheDocument();
+    expect(screen.queryByLabelText('lab')).not.toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Change order' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('cpu'), { target: { value: '4' } });
+    fireEvent.change(
+      screen.getByLabelText('Reason (shown in the pull request)'),
+      { target: { value: ' build jobs ' } },
+    );
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(api.changeOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        parameters: { cpu: 4 },
+        reason: 'build jobs',
+        resourceVersion: '9',
+      }),
+    );
+    expect(
+      await screen.findByText(/Change requested \(cpu: 2 → 4\)/),
+    ).toBeInTheDocument();
+  });
+
+  it('asks when a VM resize reaches the guest (resize run, ADR 0009)', async () => {
+    const ready = order('Ready', {
+      xrRef: { kind: 'NativeProxmoxVM', name: 'web-vm' },
+      revision: 1,
+      change: { attempt: 1, outcome: 'Changed', run: 'x/resize-web-vm.yaml' },
+    });
+    ready.metadata.resourceVersion = '9';
+    ready.spec = {
+      template: 'vm',
+      rendered: { parameters: { name: 'web', cpu: 2 } },
+      change: {
+        attempt: 1,
+        parameters: { cpu: 2 },
+        run: {
+          reboot: 'evening',
+          notBefore: '2026-12-21T18:00:00Z',
+          expires: '2026-12-21T21:00:00Z',
+        },
+      },
+    };
+    const { api } = await render({
+      getOrder: jest.fn(async () => ready),
+      getTemplate: jest.fn(async () => ({
+        metadata: { name: 'vm' },
+        spec: {
+          type: 'vm',
+          source: 'x',
+          parameters: [{ name: 'cpu', type: 'number', changeable: true }],
+        },
+        managementClusters: [],
+      })),
+      changeOrder: jest.fn(async () => order('ChangePROpen')),
+    });
+    expect(
+      await screen.findByText(/^evening, .* \(x\/resize-web-vm\.yaml\)$/),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
+    fireEvent.change(await screen.findByLabelText('cpu'), {
+      target: { value: '4' },
+    });
+    expect(
+      screen.getByLabelText('When should a new size reach the VM?'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Change order' }));
+    await waitFor(() =>
+      expect(api.changeOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        parameters: { cpu: 4 },
+        resourceVersion: '9',
+        reboot: 'evening',
+      }),
+    );
+  });
+
+  it('describes a change without a resize run', () => {
+    expect(runText({ reboot: 'none' })).toBe(
+      'none: restart the VM and grow its filesystems yourself',
+    );
+    expect(
+      runText(
+        { reboot: 'now', notBefore: 'a', expires: 'b' },
+        { runNote: 'reboot none was asked for' },
+      ),
+    ).toBe('none: reboot none was asked for');
+    expect(runText(undefined)).toBeUndefined();
+  });
+
+  it('offers no change while a change runs or outside Ready', async () => {
+    const running = order('ChangePROpen', {
+      change: {
+        attempt: 2,
+        delivery: { pullRequest: { number: 12, url: 'https://x/pr/12' } },
+      },
+    });
+    running.spec = {
+      template: 'vm',
+      change: { attempt: 2, parameters: { size: 'large' } },
+    };
+    await render({ getOrder: jest.fn(async () => running) });
+    expect(
+      await screen.findByText('Change waiting for approval'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Change' }),
+    ).not.toBeInTheDocument();
   });
 
   it('offers no extension without a lifetime or during a human teardown', async () => {

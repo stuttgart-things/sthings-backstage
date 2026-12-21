@@ -4,7 +4,10 @@ import {
   parseOrderEvents,
 } from '../../scaffolder/machineryOrder/api';
 import {
+  canChange,
   canExtend,
+  changeText,
+  currentParameters,
   durationText,
   expiresAtOf,
   EXPIRY_REQUESTER,
@@ -287,5 +290,61 @@ describe('lifetime (machinery-order-service#30)', () => {
     ).toBe(false);
     expect(expiresAtOf(o('Ready'))).toBe('2030-01-01T00:00:00Z');
     expect(expiresAtOf(o('Failed'))).toBeUndefined();
+  });
+});
+
+describe('changes of an order (machinery-order-service#67)', () => {
+  it('ChangePROpen waits on the change pull request, Changing on Flux', () => {
+    const cpr = { number: 12, url: 'https://github.com/o/r/pull/12' };
+    const s = summarize(
+      order('ChangePROpen', {
+        spec: { change: { attempt: 1, autoMerge: { rule: 'resize' } } },
+        status: { change: { attempt: 1, delivery: { pullRequest: cpr } } },
+      }),
+    );
+    expect(s.title).toBe('Change waiting for approval');
+    expect(s.waitingOn.who).toBe('autoMerge');
+    expect(s.waitingOn.pullRequest).toBe(cpr);
+    expect(summarize(order('Changing')).waitingOn.text).toMatch(
+      /apply the change/,
+    );
+  });
+
+  it('takes the parameters of the change in effect', () => {
+    const o = order('Ready', {
+      spec: {
+        parameters: { name: 'a', size: 'small' },
+        rendered: { parameters: { name: 'a', size: 'small', cpu: 2 } },
+        revisions: [
+          { attempt: 1, rendered: { parameters: { size: 'medium' } } },
+          { attempt: 2, rendered: { parameters: { size: 'large' } } },
+        ],
+      },
+      status: { revision: 1 },
+    });
+    expect(currentParameters(o)).toEqual({ name: 'a', size: 'medium' });
+    o.status!.revision = undefined;
+    expect(currentParameters(o)).toEqual({ name: 'a', size: 'small', cpu: 2 });
+  });
+
+  it('offers a change only for a Ready order without a running change', () => {
+    expect(canChange(order('Ready'))).toBe(true);
+    expect(canChange(order('PROpen'))).toBe(false);
+    const running = order('Ready', {
+      spec: { change: { attempt: 2 } },
+      status: { change: { attempt: 1, outcome: 'Changed' } },
+    });
+    expect(canChange(running)).toBe(false);
+    running.status!.change = { attempt: 2, outcome: 'Withdrawn' };
+    expect(canChange(running)).toBe(true);
+  });
+
+  it('writes a change as old → new', () => {
+    expect(
+      changeText(
+        { size: 'small', cpu: 2 },
+        { size: 'large', cpu: 4, disk: 50 },
+      ),
+    ).toBe('cpu: 2 → 4, disk: (default) → 50, size: small → large');
   });
 });

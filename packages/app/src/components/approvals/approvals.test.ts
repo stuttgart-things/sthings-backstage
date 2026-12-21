@@ -1,8 +1,10 @@
 import {
   byCreation,
+  changeSummary,
   clusterOf,
   currentDecision,
   decisionProblem,
+  isChange,
   isTeardown,
   parameterRows,
   shortRef,
@@ -87,6 +89,28 @@ describe('approvals helpers', () => {
     expect(xrText(o)).toBe('');
     expect(decisionProblem('reject', '', true)).toMatch(
       /asked for the deletion/,
+    );
+  });
+
+  it('tells a change apart, picks its decision and says what changes', () => {
+    const d = { decision: 'Approved', by: 'user:default/pe', at: 'x' };
+    const c = {
+      metadata: { name: 'o' },
+      spec: {
+        parameters: { name: 'a', size: 'small' },
+        change: { attempt: 2, parameters: { size: 'large' }, decision: d },
+        revisions: [
+          { attempt: 1, rendered: { parameters: { size: 'medium' } } },
+        ],
+      },
+      status: { phase: 'ChangePROpen', revision: 1 },
+    };
+    expect(isChange(c)).toBe(true);
+    expect(isTeardown(c)).toBe(false);
+    expect(currentDecision(c)).toBe(d);
+    expect(changeSummary(c)).toBe('size: medium → large');
+    expect(decisionProblem('reject', '', false, true)).toMatch(
+      /asked for the change/,
     );
   });
 });

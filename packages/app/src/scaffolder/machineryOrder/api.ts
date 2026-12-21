@@ -130,6 +130,52 @@ export interface ExtendInput {
   resourceVersion?: string;
 }
 
+/**
+ * Body of a change (machinery-order-service#67, ADR 0009): only the
+ * parameters that change, by name; the service checks that the template
+ * marks them changeable.
+ */
+export interface ChangeInput {
+  parameters: Record<string, unknown>;
+  /** Shown in the change-claim pull request. */
+  reason?: string;
+  /** The order as the user saw it; the service answers 409 if it moved. */
+  resourceVersion?: string;
+  /**
+   * When a VM's new size reaches the guest (the resize run restarts it and
+   * grows its filesystems): now, evening (the service's default), at
+   * (from rebootAt) or none.
+   */
+  reboot?: RebootMode;
+  /** RFC 3339, with reboot at. */
+  rebootAt?: string;
+}
+
+/** Reboot modes of a VM resize run (machinery-order-service ADR 0009). */
+export type RebootMode = 'now' | 'evening' | 'at' | 'none';
+
+/** `spec.change.run`: the window of a VM resize run. */
+export interface ChangeRun {
+  reboot?: RebootMode;
+  /** RFC 3339; absent with reboot none. */
+  notBefore?: string;
+  expires?: string;
+}
+
+/** `spec.change`: the latest change of an order (ADR 0009). */
+export interface OrderChange {
+  attempt?: number;
+  requestedBy?: string;
+  /** RFC 3339 */
+  requestedAt?: string;
+  reason?: string;
+  /** Only the parameters asked to change. */
+  parameters?: Record<string, unknown>;
+  autoMerge?: { rule?: string };
+  decision?: OrderDecision;
+  run?: ChangeRun;
+}
+
 /** An order's lifetime (`spec.lifetime`, machinery-order-service ADR 0008). */
 export interface OrderLifetime {
   /** Go duration as the service writes it, e.g. 168h0m0s. */
@@ -180,6 +226,7 @@ export interface MachineryOrder {
     rendered?: {
       files?: OrderRenderedFile[];
       effectiveParameters?: Record<string, unknown>;
+      parameters?: Record<string, unknown>;
     };
     /** The approval decision (ADR 0007). */
     decision?: OrderDecision;
@@ -196,6 +243,17 @@ export interface MachineryOrder {
       autoMerge?: { rule?: string };
       decision?: OrderDecision;
     };
+    /** The latest change; `decision` is its approval (MOS#67). */
+    change?: OrderChange;
+    /** What each change rendered (parameters only are read here). */
+    revisions?: Array<{
+      attempt: number;
+      rendered?: {
+        files?: OrderRenderedFile[];
+        parameters?: Record<string, unknown>;
+        effectiveParameters?: Record<string, unknown>;
+      };
+    }>;
     [key: string]: unknown;
   };
   status?: {
@@ -220,6 +278,20 @@ export interface MachineryOrder {
       outcome?: string;
       delivery?: { pullRequest?: OrderPullRequest };
     };
+    /** The latest change: its pull request and, once over, its outcome. */
+    change?: {
+      attempt?: number;
+      fromPhase?: string;
+      /** Changed, Withdrawn or Failed; absent while it runs. */
+      outcome?: string;
+      delivery?: { pullRequest?: OrderPullRequest };
+      /** The resize run file the change writes. */
+      run?: string;
+      /** Why there is no resize run although the size changes. */
+      runNote?: string;
+    };
+    /** The change attempt in effect (absent = as ordered). */
+    revision?: number;
     /** The XR the order built. */
     xrRef?: {
       apiVersion?: string;
@@ -326,6 +398,16 @@ export interface MachineryOrderApi {
     id: string,
     token: string,
     input: ExtendInput,
+  ): Promise<MachineryOrder>;
+  /**
+   * Changes parameters of a Ready order: the service opens a change-claim
+   * pull request (ADR 0009). 400 for a parameter that may not change, 409
+   * while the order is not Ready or its files moved on.
+   */
+  changeOrder(
+    id: string,
+    token: string,
+    input: ChangeInput,
   ): Promise<MachineryOrder>;
 }
 
@@ -437,6 +519,14 @@ export class MachineryOrderClient implements MachineryOrderApi {
     input: ExtendInput,
   ): Promise<MachineryOrder> {
     return this.send(`/orders/${segment(id, 'order ID')}/extend`, token, input);
+  }
+
+  async changeOrder(
+    id: string,
+    token: string,
+    input: ChangeInput,
+  ): Promise<MachineryOrder> {
+    return this.send(`/orders/${segment(id, 'order ID')}/change`, token, input);
   }
 
   private async stream(

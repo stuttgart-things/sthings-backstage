@@ -60,13 +60,46 @@ export function isTeardown(order: MachineryOrder): boolean {
   return order.status?.phase === 'TeardownPROpen';
 }
 
-/** The decision the approver would make: the teardown's or the order's. */
+/**
+ * Whether the approval is about a change of the order: its change-claim
+ * pull request is open (`ChangePROpen`, machinery-order-service#67).
+ */
+export function isChange(order: MachineryOrder): boolean {
+  return order.status?.phase === 'ChangePROpen';
+}
+
+/** The decision the approver would make: the teardown's, the change's or the order's. */
 export function currentDecision(
   order: MachineryOrder,
 ): OrderDecision | undefined {
-  return isTeardown(order)
-    ? order.spec?.teardown?.decision
-    : order.spec?.decision;
+  if (isTeardown(order)) return order.spec?.teardown?.decision;
+  if (isChange(order)) return order.spec?.change?.decision;
+  return order.spec?.decision;
+}
+
+/**
+ * `size: small → large` for a change: the asked values against the ones
+ * the order is built with now (the change in effect, else the intake).
+ */
+export function changeSummary(order: MachineryOrder): string {
+  const asked = order.spec?.change?.parameters ?? {};
+  const revision = order.status?.revision;
+  const rendered =
+    (revision &&
+      order.spec?.revisions?.find(r => r.attempt === revision)?.rendered) ||
+    order.spec?.rendered;
+  const now: Record<string, unknown> = {
+    ...(order.spec?.parameters ?? {}),
+    ...(rendered?.parameters ?? {}),
+    ...(rendered?.effectiveParameters ?? {}),
+  };
+  return Object.keys(asked)
+    .sort()
+    .map(
+      k =>
+        `${k}: ${now[k] === undefined ? '(default)' : paramText(now[k])} → ${paramText(asked[k])}`,
+    )
+    .join(', ');
 }
 
 /** `Kind name` (with namespace) of what the order built, or ''. */
@@ -84,12 +117,16 @@ export function decisionProblem(
   kind: 'approve' | 'reject',
   text: string,
   teardown = false,
+  change = false,
 ): string | undefined {
   const t = text.trim();
-  if (kind === 'reject' && !t)
-    return teardown
-      ? 'A reason is required: whoever asked for the deletion reads it.'
-      : 'A reason is required: the orderer reads it.';
+  if (kind === 'reject' && !t) {
+    if (teardown)
+      return 'A reason is required: whoever asked for the deletion reads it.';
+    if (change)
+      return 'A reason is required: whoever asked for the change reads it.';
+    return 'A reason is required: the orderer reads it.';
+  }
   if (t.length > MAX_DECISION_TEXT) {
     return `At most ${MAX_DECISION_TEXT} characters.`;
   }

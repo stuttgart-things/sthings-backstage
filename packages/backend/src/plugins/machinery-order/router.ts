@@ -87,6 +87,79 @@ export function extendBody(
 /** The service's limit for a comment or reason (internal/api/approval.go). */
 export const MAX_DECISION_TEXT = 500;
 
+/** At most this many parameters in one change. */
+const MAX_CHANGE_PARAMS = 20;
+const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+
+/**
+ * The body of a change for the service (machinery-order-service#67, ADR
+ * 0009): `parameters` (name to a string, number or boolean; at least one),
+ * `reason` and `resourceVersion`. Never `autoMerge` or `requestedBy`: an
+ * auto-merged change is the CLI's (orderer only), and the service takes
+ * the requester from the token. Which parameters may change is the
+ * service's answer (400).
+ */
+const REBOOT_MODES = ['now', 'evening', 'at', 'none'];
+
+export function changeBody(
+  body: unknown,
+): { body: Record<string, unknown> } | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const p = b.parameters;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) {
+    return { error: 'parameters: an object of the parameters to change' };
+  }
+  const params: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(p as Record<string, unknown>)) {
+    if (!PARAM_NAME.test(k)) return { error: `parameters: invalid name ${k}` };
+    if (
+      !(typeof v === 'string' && v.length <= 1024) &&
+      typeof v !== 'number' &&
+      typeof v !== 'boolean'
+    ) {
+      return { error: `parameters.${k}: a string, number or boolean` };
+    }
+    params[k] = v as string | number | boolean;
+  }
+  const n = Object.keys(params).length;
+  if (!n) return { error: 'parameters: name at least one parameter to change' };
+  if (n > MAX_CHANGE_PARAMS) {
+    return { error: `parameters: at most ${MAX_CHANGE_PARAMS}` };
+  }
+  const out: Record<string, unknown> = { parameters: params };
+  for (const key of ['reason', 'resourceVersion']) {
+    const v = b[key];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string') return { error: `${key} must be a string` };
+    out[key] = key === 'reason' ? v.trim() : v;
+  }
+  if (typeof out.reason === 'string' && out.reason.length > MAX_DECISION_TEXT) {
+    return { error: `reason: at most ${MAX_DECISION_TEXT} characters` };
+  }
+  // The VM resize run's window (machinery-order-service ADR 0009); the
+  // service checks the time itself.
+  if (b.reboot !== undefined && b.reboot !== null && b.reboot !== '') {
+    if (typeof b.reboot !== 'string' || !REBOOT_MODES.includes(b.reboot)) {
+      return { error: `reboot: one of ${REBOOT_MODES.join(', ')}` };
+    }
+    out.reboot = b.reboot;
+  }
+  if (b.rebootAt !== undefined && b.rebootAt !== null && b.rebootAt !== '') {
+    if (
+      typeof b.rebootAt !== 'string' ||
+      b.rebootAt.length > 40 ||
+      Number.isNaN(Date.parse(b.rebootAt))
+    ) {
+      return { error: 'rebootAt: an RFC 3339 time' };
+    }
+    out.rebootAt = new Date(b.rebootAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  }
+  return { body: out };
+}
+
 /**
  * The list query for the service: the known parameters with a plain value,
  * or undefined (400) when one has another value.
@@ -148,6 +221,8 @@ export function decisionBody(
  *                             the service checks that nothing of it is left (#368)
  *   POST /orders/:id/extend   extend its lifetime ({lifetime?|until?, resourceVersion?},
  *                             machinery-order-service#30)
+ *   POST /orders/:id/change   change parameters of a Ready order ({parameters,
+ *                             reason?, resourceVersion?}, machinery-order-service#67)
  *
  * Backstage decides nothing itself: who may approve, and whether the order
  * still can be, is the order service's answer (403, 409), passed through
@@ -273,10 +348,10 @@ export function createOrdersRouter(
 
   const decide =
     (
-      verb: 'approve' | 'reject' | 'dismiss' | 'extend',
+      verb: 'approve' | 'reject' | 'dismiss' | 'extend' | 'change',
       shape: (
         body: unknown,
-      ) => { body: Record<string, string> } | { error: string },
+      ) => { body: Record<string, unknown> } | { error: string },
     ) =>
     async (req: express.Request, res: express.Response) => {
       const ok = await prepare(req, res, { name: 'id', pattern: ORDER_ID });
@@ -317,6 +392,9 @@ export function createOrdersRouter(
   // How far is the service's answer (400 past the limit, 409 without a
   // lifetime); who may, too (404 for an order the user may not see).
   router.post('/orders/:id/extend', json, decide('extend', extendBody));
+  // Which parameters may change, and who may, is the service's answer
+  // (400 with fields, 403/404, 409 while not Ready or its files moved on).
+  router.post('/orders/:id/change', json, decide('change', changeBody));
 
   /**
    * The order's changes as server-sent events: `event: order` with the

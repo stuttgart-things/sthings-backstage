@@ -3,7 +3,9 @@
  * details, and Approve / Reject (sthings-backstage#331, epic #328).
  * Teardowns waiting for approval (phase `TeardownPROpen`,
  * machinery-order-service#101, sthings-backstage#372) are in the same list,
- * marked "Delete": approving one deletes the resource.
+ * marked "Delete": approving one deletes the resource. Changes waiting for
+ * approval (phase `ChangePROpen`, machinery-order-service#67) are marked
+ * "Change" and show what changes.
  *
  * Backstage only shows and passes on: the list, who may decide and
  * whether an order still can be decided are the order service's answers
@@ -64,9 +66,11 @@ import {
 import { KEEP_LABELS } from '../catalog/keepLabels';
 import { phaseTitle } from '../orders/orderStatus';
 import {
+  changeSummary,
   clusterOf,
   currentDecision,
   decisionProblem,
+  isChange,
   isTeardown,
   MAX_DECISION_TEXT,
   parameterRows,
@@ -141,6 +145,7 @@ export function ApprovalsList({
         <List aria-label="Orders to approve">
           {state.items.map(o => {
             const teardown = isTeardown(o);
+            const change = isChange(o);
             return (
               <ListItem
                 key={o.metadata.name}
@@ -159,22 +164,33 @@ export function ApprovalsList({
                           style={{ marginRight: 8 }}
                         />
                       )}
+                      {change && (
+                        <Chip
+                          label="Change"
+                          size="small"
+                          color="primary"
+                          style={{ marginRight: 8 }}
+                        />
+                      )}
                       {`${
-                        (teardown && xrText(o)) || o.spec?.template || 'order'
+                        ((teardown || change) && xrText(o)) ||
+                        o.spec?.template ||
+                        'order'
                       } · ${o.metadata.name}`}
                     </>
                   }
                   secondary={[
+                    change ? changeSummary(o) : '',
                     shortRef(
-                      teardown
-                        ? o.spec?.teardown?.requestedBy
-                        : o.spec?.requestedBy,
+                      (teardown && o.spec?.teardown?.requestedBy) ||
+                        (change && o.spec?.change?.requestedBy) ||
+                        o.spec?.requestedBy,
                     ),
                     clusterOf(o),
                     time(
-                      teardown
-                        ? o.spec?.teardown?.requestedAt
-                        : o.metadata.creationTimestamp,
+                      (teardown && o.spec?.teardown?.requestedAt) ||
+                        (change && o.spec?.change?.requestedAt) ||
+                        o.metadata.creationTimestamp,
                     ),
                   ]
                     .filter(Boolean)
@@ -196,6 +212,7 @@ export function DecisionDialog({
   kind,
   orderId,
   teardown = false,
+  change = false,
   what,
   busy,
   onCancel,
@@ -205,6 +222,8 @@ export function DecisionDialog({
   orderId: string;
   /** The decision is about the order's teardown: approving deletes. */
   teardown?: boolean;
+  /** The decision is about a change of the order. */
+  change?: boolean;
   /** What a teardown deletes, e.g. `VM vm-a on machinery-hv`. */
   what?: string;
   busy: boolean;
@@ -213,7 +232,9 @@ export function DecisionDialog({
 }) {
   const [text, setText] = useState('');
   useEffect(() => setText(''), [kind]);
-  const problem = kind ? decisionProblem(kind, text, teardown) : undefined;
+  const problem = kind
+    ? decisionProblem(kind, text, teardown, change)
+    : undefined;
   const approve = kind === 'approve';
   let explanation: string;
   if (teardown) {
@@ -222,6 +243,12 @@ export function DecisionDialog({
           what || 'the resource'
         }; it cannot be undone.`
       : 'The order service closes the delete-claim pull request; the resource stays and whoever asked for the deletion reads your reason.';
+  } else if (change) {
+    explanation = approve
+      ? `The order service merges the change-claim pull request once its checks pass; then the change is applied to ${
+          what || 'the resource'
+        } (a VM may restart).`
+      : 'The order service closes the change-claim pull request; the order stays as it is and whoever asked for the change reads your reason.';
   } else {
     explanation = approve
       ? 'The order service merges the pull request once its checks pass.'
@@ -230,6 +257,8 @@ export function DecisionDialog({
   let title = `${approve ? 'Approve' : 'Reject'} order ${orderId}`;
   if (teardown) {
     title = `${approve ? 'Approve' : 'Reject'} deletion of order ${orderId}`;
+  } else if (change) {
+    title = `${approve ? 'Approve' : 'Reject'} change of order ${orderId}`;
   }
   return (
     <Dialog open={!!kind} onClose={onCancel} fullWidth maxWidth="sm">
@@ -271,7 +300,8 @@ export function DecisionDialog({
           onClick={() => onSubmit(text.trim())}
         >
           {approve && teardown && 'Approve deletion'}
-          {approve && !teardown && 'Approve'}
+          {approve && change && 'Approve change'}
+          {approve && !teardown && !change && 'Approve'}
           {!approve && 'Reject'}
         </Button>
       </DialogActions>
@@ -297,6 +327,22 @@ export function detailRows(
     if (tpr?.url) {
       rows['Delete-claim pull request'] = (
         <Link to={tpr.url}>{tpr.number ? `#${tpr.number}` : tpr.url}</Link>
+      );
+    }
+  }
+  if (isChange(order)) {
+    const c = order.spec?.change;
+    const cluster = clusterOf(order);
+    rows.Action = `Change ${xrText(order) || 'the resource'}${
+      cluster ? ` on ${cluster}` : ''
+    }: ${changeSummary(order)}`;
+    if (c?.requestedBy) rows['Change requested by'] = c.requestedBy;
+    if (c?.requestedAt) rows['Change requested'] = time(c.requestedAt);
+    if (c?.reason) rows['Change reason'] = c.reason;
+    const cpr = order.status?.change?.delivery?.pullRequest;
+    if (cpr?.url) {
+      rows['Change-claim pull request'] = (
+        <Link to={cpr.url}>{cpr.number ? `#${cpr.number}` : cpr.url}</Link>
       );
     }
   }
@@ -347,6 +393,7 @@ export function ApprovalDetail({
   >();
 
   const teardown = !!order && isTeardown(order);
+  const change = !!order && isChange(order);
 
   const load = useCallback(async () => {
     try {
@@ -383,6 +430,12 @@ export function ApprovalDetail({
         dialog === 'approve'
           ? 'Approved. The order service merges the pull request once its checks pass.'
           : 'Rejected. The order service closes the pull request.';
+      if (change) {
+        done =
+          dialog === 'approve'
+            ? 'Change approved. The order service merges the change-claim pull request once its checks pass; then the change is applied.'
+            : 'Change rejected. The order service closes the change-claim pull request; the order stays as it is.';
+      }
       if (teardown) {
         done =
           dialog === 'approve'
@@ -404,7 +457,14 @@ export function ApprovalDetail({
 
   const params = order ? parameterRows(order) : [];
   // A teardown deletes what the order built: its files are not news.
-  const files = teardown ? [] : (order?.spec?.rendered?.files ?? []);
+  // A change shows the files as they will be after it (its revision).
+  let files = teardown ? [] : (order?.spec?.rendered?.files ?? []);
+  if (change) {
+    const attempt = order?.spec?.change?.attempt;
+    files =
+      order?.spec?.revisions?.find(r => r.attempt === attempt)?.rendered
+        ?.files ?? [];
+  }
   const cluster = order ? clusterOf(order) : '';
   const what = order
     ? `${xrText(order) || 'the resource'}${cluster ? ` on ${cluster}` : ''}`
@@ -429,7 +489,11 @@ export function ApprovalDetail({
   );
   return (
     <InfoCard
-      title={teardown ? `Deletion of order ${orderId}` : `Order ${orderId}`}
+      title={
+        (teardown && `Deletion of order ${orderId}`) ||
+        (change && `Change of order ${orderId}`) ||
+        `Order ${orderId}`
+      }
     >
       {!order && !loadError && <Progress />}
       {loadError && (
@@ -462,7 +526,9 @@ export function ApprovalDetail({
                 disabled={busy}
                 onClick={() => setDialog('approve')}
               >
-                {teardown ? 'Approve deletion' : 'Approve'}
+                {(teardown && 'Approve deletion') ||
+                  (change && 'Approve change') ||
+                  'Approve'}
               </Button>
               <Button
                 variant="outlined"
@@ -521,6 +587,7 @@ export function ApprovalDetail({
         kind={dialog}
         orderId={orderId}
         teardown={teardown}
+        change={change}
         what={what}
         busy={busy}
         onCancel={() => setDialog(undefined)}
