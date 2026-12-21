@@ -13,6 +13,12 @@
  *
  * `?order=<id>` selects an order, so a notification can link to it.
  *
+ * The page is for platform users only (#332): members of
+ * `permission.templateAudience.platformGroups` (fed by the ZITADEL roles).
+ * Everyone else gets a note and no request to the order service. That is
+ * a matter of what is shown, not a permission: who may decide stays the
+ * order service's answer.
+ *
  * @packageDocumentation
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -68,6 +74,7 @@ import {
   xrText,
 } from './approvals';
 import { ApprovalsState, useApprovals } from './useApprovals';
+import { usePlatformUser } from '../../scaffolder/machineryOrder/usePlatformUser';
 
 /** Order IDs are Kubernetes names without dots, e.g. ord-0123abcd. */
 const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -523,12 +530,20 @@ export function ApprovalDetail({
   );
 }
 
+/** Shown instead of the approvals to users outside the platform groups. */
+export function NotForPlatformUsers() {
+  return (
+    <InfoCard title="Platform team only">
+      <Typography variant="body2">
+        Approvals are decided by the platform team. Your own orders and their
+        status are under <Link to="/orders">My orders</Link>.
+      </Typography>
+    </InfoCard>
+  );
+}
+
 export function ApprovalsPage() {
-  const state = useApprovals();
-  const [params, setParams] = useSearchParams();
-  const raw = params.get('order') ?? '';
-  const selected = ORDER_ID.test(raw) ? raw : undefined;
-  const select = (id: string) => setParams({ order: id });
+  const platform = usePlatformUser();
   return (
     <Page themeId="tool">
       <Header
@@ -536,27 +551,38 @@ export function ApprovalsPage() {
         subtitle="Orders and deletions waiting for a platform engineer"
       />
       <Content>
-        <Grid container spacing={3} alignItems="flex-start">
-          <Grid item md={5} xs={12}>
-            <ApprovalsList
-              state={state}
-              selected={selected}
-              onSelect={select}
-            />
-          </Grid>
-          {selected && state.token && (
-            <Grid item md={7} xs={12}>
-              <ApprovalDetail
-                key={selected}
-                orderId={selected}
-                token={state.token}
-                approvable={state.items.some(o => o.metadata.name === selected)}
-                onDecided={state.reload}
-              />
-            </Grid>
-          )}
-        </Grid>
+        {platform === undefined && <Progress />}
+        {platform === false && <NotForPlatformUsers />}
+        {platform && <PlatformApprovals />}
       </Content>
     </Page>
+  );
+}
+
+/** The list and detail; only mounted for platform users, so nobody else
+ * reads or watches the order service from here. */
+function PlatformApprovals() {
+  const state = useApprovals();
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('order') ?? '';
+  const selected = ORDER_ID.test(raw) ? raw : undefined;
+  const select = (id: string) => setParams({ order: id });
+  return (
+    <Grid container spacing={3} alignItems="flex-start">
+      <Grid item md={5} xs={12}>
+        <ApprovalsList state={state} selected={selected} onSelect={select} />
+      </Grid>
+      {selected && state.token && (
+        <Grid item md={7} xs={12}>
+          <ApprovalDetail
+            key={selected}
+            orderId={selected}
+            token={state.token}
+            approvable={state.items.some(o => o.metadata.name === selected)}
+            onDecided={state.reload}
+          />
+        </Grid>
+      )}
+    </Grid>
   );
 }
