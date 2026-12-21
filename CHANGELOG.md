@@ -1,3 +1,16 @@
+# [1.66.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.65.0...v1.66.0) (2026-12-21)
+
+
+### Bug Fixes
+
+* **scaffolder:** resize summary inside tonight's window and on the review page ([#378](https://github.com/stuttgart-things/sthings-backstage/issues/378)) ([#381](https://github.com/stuttgart-things/sthings-backstage/issues/381)) ([0d801de](https://github.com/stuttgart-things/sthings-backstage/commit/0d801de1f31bf728ca58824fcd4419ad80107e8a))
+
+
+### Features
+
+* **approval:** show Approvals only to platform users ([#332](https://github.com/stuttgart-things/sthings-backstage/issues/332)) ([#383](https://github.com/stuttgart-things/sthings-backstage/issues/383)) ([34f0b7e](https://github.com/stuttgart-things/sthings-backstage/commit/34f0b7ee922e886246c2a422b5a1663a136d27de))
+* **orders:** change a Ready order, approve changes (machinery-order-service[#67](https://github.com/stuttgart-things/sthings-backstage/issues/67)) ([#384](https://github.com/stuttgart-things/sthings-backstage/issues/384)) ([0328f5b](https://github.com/stuttgart-things/sthings-backstage/commit/0328f5b88267b1a0875817091d25e0b6aaa404a4))
+
 # [1.65.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.64.0...v1.65.0) (2026-12-20)
 
 
