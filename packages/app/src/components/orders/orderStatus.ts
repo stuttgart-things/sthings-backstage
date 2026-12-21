@@ -83,6 +83,8 @@ const TITLES: Record<string, string> = {
   Recovered: 'Restored from git, being provisioned',
   Building: 'Being provisioned',
   Ready: 'Ready',
+  ChangePROpen: 'Change waiting for approval',
+  Changing: 'Change being applied',
   TeardownPROpen: 'Removal waiting for approval',
   TearingDown: 'Being removed',
   Deleted: 'Removed',
@@ -191,6 +193,25 @@ export function summarize(order: MachineryOrder): OrderSummary {
         ...base,
         tone: 'ok',
         waitingOn: { who: 'nobody', text: 'Nobody: the order is ready' },
+      };
+    case 'ChangePROpen':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: mergeWaitingOn(
+          !!order.spec?.change?.autoMerge?.rule,
+          order.status?.change?.delivery?.pullRequest,
+          'that changes this order',
+        ),
+      };
+    case 'Changing':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: {
+          who: 'flux',
+          text: `Flux and Crossplane${onCluster}: they apply the change`,
+        },
       };
     case 'TeardownPROpen':
       return {
@@ -368,4 +389,51 @@ export function canExtend(order: MachineryOrder): boolean {
     return order.spec?.teardown?.requestedBy === EXPIRY_REQUESTER;
   }
   return true;
+}
+
+/**
+ * The parameters the order is built with now: the render of the change in
+ * effect (`status.revision`), else the intake's, with the values the
+ * service rendered with (defaults included) over the ones it sent.
+ */
+export function currentParameters(
+  order: MachineryOrder,
+): Record<string, unknown> {
+  const revision = order.status?.revision;
+  const rendered =
+    (revision &&
+      order.spec?.revisions?.find(r => r.attempt === revision)?.rendered) ||
+    order.spec?.rendered;
+  return {
+    ...(order.spec?.parameters ?? {}),
+    ...(rendered?.parameters ?? {}),
+    ...(rendered?.effectiveParameters ?? {}),
+  };
+}
+
+/**
+ * Whether the user may try to change the order: it is Ready and no change
+ * or teardown runs. Which parameters may change and who may is the
+ * service's answer (machinery-order-service ADR 0009).
+ */
+export function canChange(order: MachineryOrder): boolean {
+  if (order.status?.phase !== 'Ready') return false;
+  const c = order.spec?.change;
+  const st = order.status?.change;
+  return !c || (!!st && st.attempt === c.attempt && !!st.outcome);
+}
+
+/** `size: small → large, cpu: 2 → 4`; an absent value reads (default). */
+export function changeText(
+  current: Record<string, unknown>,
+  changed: Record<string, unknown>,
+): string {
+  const text = (v: unknown): string => {
+    if (v === undefined || v === null) return '(default)';
+    return typeof v === 'string' ? v : JSON.stringify(v);
+  };
+  return Object.keys(changed)
+    .sort()
+    .map(k => `${k}: ${text(current[k])} → ${text(changed[k])}`)
+    .join(', ');
 }

@@ -79,6 +79,11 @@ export interface TemplateParameter {
    * claim-machinery-api#179, v0.47.0).
    */
   fixed?: boolean;
+  /**
+   * An order may change it later (claim-machinery-api#207,
+   * machinery-order-service ADR 0009).
+   */
+  changeable?: boolean;
   /** A role profile's pattern that applies in addition to `pattern`. */
   profilePattern?: string;
   pattern?: string;

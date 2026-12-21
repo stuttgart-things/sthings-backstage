@@ -31,6 +31,7 @@ import {
   List,
   ListItem,
   ListItemText,
+  MenuItem,
   TextField,
   Typography,
 } from '@material-ui/core';
@@ -41,8 +42,13 @@ import {
   machineryOrderApiRef,
 } from '../../scaffolder/machineryOrder/api';
 import { KEEP_LABELS } from '../catalog/keepLabels';
+import { formatSize, SIZES } from '../../scaffolder/vmResize/resize';
+import { TemplateParameter } from '../../scaffolder/machineryOrder/effectiveSchema';
 import {
+  canChange,
   canExtend,
+  changeText,
+  currentParameters,
   durationText,
   expiresAtOf,
   isPlatformPart,
@@ -132,7 +138,256 @@ export function statusRows(
   }
   const expires = expiresAtOf(order);
   if (expires) rows.Expires = `${time(expires)} (${untilText(expires)})`;
+  const change = order.spec?.change;
+  if (change?.parameters) {
+    const st = order.status?.change;
+    const done = st?.attempt === change.attempt ? st?.outcome : undefined;
+    let text = Object.keys(change.parameters)
+      .sort()
+      .map(k => `${k} = ${paramValue(change.parameters![k])}`)
+      .join(', ');
+    if (change.requestedBy) text += `, requested by ${change.requestedBy}`;
+    if (change.decision) {
+      text += `, ${change.decision.decision.toLowerCase()} by ${change.decision.by}`;
+    }
+    text += done ? ` (${done.toLowerCase()})` : ' (running)';
+    rows['Latest change'] = text;
+    const cpr = st?.delivery?.pullRequest;
+    if (cpr?.url && cpr !== pr) {
+      rows['Change pull request'] = (
+        <Link to={cpr.url}>
+          {cpr.number ? `#${cpr.number}` : cpr.url}
+          {cpr.state ? ` (${cpr.state})` : ''}
+        </Link>
+      );
+    }
+  }
   return rows;
+}
+
+function paramValue(v: unknown): string {
+  if (v === undefined || v === null) return '';
+  return typeof v === 'string' ? v : JSON.stringify(v);
+}
+
+/** The template's parameters an order may change (not fixed, not hidden). */
+export function changeableParameters(
+  params: TemplateParameter[] | undefined,
+): TemplateParameter[] {
+  return (params ?? []).filter(p => p.changeable && !p.fixed && !p.hidden);
+}
+
+/**
+ * The values that differ from the current ones, typed like the parameter
+ * (number, boolean); a field left as it was is not sent.
+ */
+export function changedValues(
+  params: TemplateParameter[],
+  current: Record<string, unknown>,
+  form: Record<string, string>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const p of params) {
+    const raw = form[p.name];
+    if (raw === undefined || raw === paramValue(current[p.name])) continue;
+    let v: unknown = raw;
+    if ((p.type === 'number' || p.type === 'integer') && raw.trim() !== '') {
+      const n = Number(raw);
+      if (Number.isFinite(n)) v = n;
+    } else if (p.type === 'boolean') {
+      v = raw === 'true';
+    }
+    out[p.name] = v;
+  }
+  return out;
+}
+
+/** "4 CPU / 8 GiB / 64 GB → 8 CPU / 16 GiB / 100 GB" for a VM's size. */
+export function sizeHint(current: unknown, next: unknown): string | undefined {
+  if (typeof current !== 'string' || typeof next !== 'string') return undefined;
+  const a = SIZES[current];
+  const b = SIZES[next];
+  if (!a || !b) return undefined;
+  return `${formatSize(a)} → ${formatSize(b)}`;
+}
+
+/**
+ * "Change" for a Ready order (machinery-order-service#67, ADR 0009): the
+ * template's changeable parameters at their current values; only what
+ * differs is sent to `POST /api/orders/orders/:id/change`. The service
+ * opens a change-claim pull request that an approver or a person merges.
+ * Its refusals (400 field, 403, 409) are shown as they are.
+ */
+export function ChangeAction({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  const api = useApi(machineryOrderApiRef);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [params, setParams] = useState<TemplateParameter[] | undefined>();
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState('');
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [done, setDone] = useState<string | undefined>(undefined);
+  const id = order.metadata.name;
+  const template = order.spec?.template;
+  const allowed = canChange(order) && !!state.token && !!template;
+  // The answer of a change is an order with a running change: the button
+  // goes, the note about the request stays.
+  if (!allowed && !done && !problem) return null;
+  const token = state.token ?? '';
+  const current = currentParameters(order);
+
+  const start = async () => {
+    setProblem(undefined);
+    setDone(undefined);
+    setBusy(true);
+    try {
+      const t = await api.getTemplate(template!, token);
+      const cs = changeableParameters(t.spec?.parameters);
+      if (!cs.length) {
+        setProblem(
+          `Template ${template} has no changeable parameters: this order cannot be changed.`,
+        );
+        return;
+      }
+      setParams(cs);
+      setForm(
+        Object.fromEntries(cs.map(p => [p.name, paramValue(current[p.name])])),
+      );
+      setReason('');
+      setOpen(true);
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changed = params ? changedValues(params, current, form) : {};
+  const nothing = Object.keys(changed).length === 0;
+  const hint = sizeHint(current.size, changed.size);
+
+  const submit = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const updated = await api.changeOrder(id, token, {
+        parameters: changed,
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        resourceVersion: order.metadata.resourceVersion,
+      });
+      if (updated?.metadata?.name) state.replace(updated);
+      setDone(
+        `Change requested (${changeText(current, changed)}). A change-claim pull request follows; it is applied once it is approved and merged.`,
+      );
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Box mt={1}>
+      {allowed && (
+        <Button variant="outlined" onClick={start} disabled={busy}>
+          Change
+        </Button>
+      )}
+      {problem && (
+        <Typography
+          variant="body2"
+          color="error"
+          role="alert"
+          style={{ marginTop: 8 }}
+        >
+          {problem}
+        </Typography>
+      )}
+      {done && (
+        <Typography
+          variant="body2"
+          color="primary"
+          role="status"
+          style={{ marginTop: 8 }}
+        >
+          {done}
+        </Typography>
+      )}
+      <Dialog
+        open={open}
+        onClose={() => !busy && setOpen(false)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>Change order {id}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Only what you change is sent. The order service opens a change-claim
+            pull request; once it is approved and merged, the change is applied.
+            A VM may restart.
+          </DialogContentText>
+          {(params ?? []).map(p => {
+            const label = p.title || p.name;
+            const helper = `Now: ${paramValue(current[p.name]) || '(default)'}`;
+            const value = form[p.name] ?? '';
+            const set = (v: string) => setForm({ ...form, [p.name]: v });
+            const options =
+              p.type === 'boolean' ? ['true', 'false'] : (p.enum ?? []);
+            return (
+              <TextField
+                key={p.name}
+                id={`change-${id}-${p.name}`}
+                label={label}
+                value={value}
+                onChange={e => set(e.target.value)}
+                helperText={
+                  p.description ? `${helper}. ${p.description}` : helper
+                }
+                select={options.length > 0}
+                fullWidth
+                margin="dense"
+              >
+                {options.map(o => (
+                  <MenuItem key={o} value={o}>
+                    {o}
+                  </MenuItem>
+                ))}
+              </TextField>
+            );
+          })}
+          {hint && (
+            <Typography variant="body2" style={{ marginTop: 8 }}>
+              Size: {hint}
+            </Typography>
+          )}
+          <TextField
+            id={`change-${id}-reason`}
+            label="Reason (shown in the pull request)"
+            value={reason}
+            onChange={e => setReason(e.target.value)}
+            fullWidth
+            margin="dense"
+            inputProps={{ maxLength: 500 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button color="primary" onClick={submit} disabled={busy || nothing}>
+            Change order
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
 }
 
 function Timeline({ order }: { order: MachineryOrder }) {
@@ -383,6 +638,7 @@ function OrderStatusContent({
         metadata={statusRows(order, summary, uiLink)}
         options={KEEP_LABELS}
       />
+      <ChangeAction order={order} state={state} />
       <ExtendAction order={order} state={state} />
       <DismissAction order={order} state={state} />
       <Timeline order={order} />
