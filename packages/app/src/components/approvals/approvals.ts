@@ -78,10 +78,14 @@ export function currentDecision(
 }
 
 /**
- * `size: small → large` for a change: the asked values against the ones
- * the order is built with now (the change in effect, else the intake).
+ * The parameters a change asks for, each with the value the order is
+ * built with now (the change in effect, else the intake) and the asked
+ * one. Sorted by name. Only these are news to the approver
+ * (machinery-order-service#122).
  */
-export function changeSummary(order: MachineryOrder): string {
+export function changeRows(
+  order: MachineryOrder,
+): Array<{ name: string; current: string; next: string }> {
   const asked = order.spec?.change?.parameters ?? {};
   const revision = order.status?.revision;
   const rendered =
@@ -95,10 +99,17 @@ export function changeSummary(order: MachineryOrder): string {
   };
   return Object.keys(asked)
     .sort()
-    .map(
-      k =>
-        `${k}: ${now[k] === undefined ? '(default)' : paramText(now[k])} → ${paramText(asked[k])}`,
-    )
+    .map(name => ({
+      name,
+      current: now[name] === undefined ? '(default)' : paramText(now[name]),
+      next: paramText(asked[name]),
+    }));
+}
+
+/** `size: small → large` for a change, see {@link changeRows}. */
+export function changeSummary(order: MachineryOrder): string {
+  return changeRows(order)
+    .map(r => `${r.name}: ${r.current} → ${r.next}`)
     .join(', ');
 }
 

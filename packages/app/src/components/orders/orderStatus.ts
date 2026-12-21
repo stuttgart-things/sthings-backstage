@@ -93,6 +93,34 @@ const TITLES: Record<string, string> = {
   Dismissed: 'Closed',
 };
 
+/**
+ * Events of a timeline entry in the orderer's words: a decision or note
+ * within a phase reads as what happened, not as the phase it happened in
+ * (an approved change is no longer waiting, machinery-order-service#122).
+ */
+const EVENT_TITLES: Record<string, string> = {
+  AwaitingApproval: 'Waiting for approval',
+  Approved: 'Approved',
+  Rejected: 'Rejected',
+  ChangeAwaitingApproval: 'Change waiting for approval',
+  ChangeApproved: 'Change approved',
+  ChangeRejected: 'Change rejected',
+  ChangeWithdrawn: 'Change withdrawn',
+  Changed: 'Change applied',
+  TeardownAwaitingApproval: 'Removal waiting for approval',
+  TeardownApproved: 'Removal approved',
+  TeardownRejected: 'Removal rejected',
+  Extended: 'Lifetime extended',
+  ExpiryWarning: 'Lifetime runs out soon',
+  ExpiryReminder: 'Lifetime ran out, removal waits for approval',
+  ExpiryWithdrawn: 'Removal after expiry withdrawn',
+};
+
+/** A timeline entry's title: its event when it has a known one, else its phase. */
+export function historyTitle(h: { phase?: string; event?: string }): string {
+  return (h.event && EVENT_TITLES[h.event]) || phaseTitle(h.phase);
+}
+
 /** The phase in the orderer's words; an unknown phase as it is. */
 export function phaseTitle(phase: string | undefined): string {
   if (!phase) return TITLES.Ordered;

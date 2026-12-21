@@ -14,6 +14,7 @@ import {
   hasOrderId,
   isSettled,
   orderIdOf,
+  historyTitle,
   phaseTitle,
   showUsage,
   summarize,
@@ -119,6 +120,17 @@ describe('summarize: who the order waits on (stuttgart-things#5149)', () => {
     expect(s.nextStep).toMatch(/Contact the platform team/);
     expect(s.nextStep).toMatch(/dismissed/);
     expect(summarize(order('Building')).nextStep).toBeUndefined();
+  });
+
+  it('titles a timeline entry by its event (#122)', () => {
+    expect(
+      historyTitle({ phase: 'ChangePROpen', event: 'ChangeApproved' }),
+    ).toBe('Change approved');
+    expect(
+      historyTitle({ phase: 'ChangePROpen', event: 'ChangeAwaitingApproval' }),
+    ).toBe('Change waiting for approval');
+    expect(historyTitle({ phase: 'Ready', event: 'Unknown' })).toBe('Ready');
+    expect(historyTitle({ phase: 'Ready' })).toBe('Ready');
   });
 
   it('shows a phase it does not know as it is', () => {

@@ -57,7 +57,7 @@ import {
   localTimes,
   orderIdOf,
   OrderSummary,
-  phaseTitle,
+  historyTitle,
   showUsage,
   summarize,
   untilText,
@@ -175,9 +175,12 @@ export function statusRows(
 /** The VM resize run of a change: its window, or why there is none. */
 export function runText(
   run: ChangeRun | undefined,
-  st?: { run?: string; runNote?: string },
+  st?: { run?: string; runNote?: string; outcome?: string },
 ): string | undefined {
   if (!run) return undefined;
+  // A change that never got merged brings no run (machinery-order-service#122).
+  if (st?.outcome === 'Withdrawn') return 'none: change withdrawn';
+  if (st?.outcome === 'Failed') return 'none: change failed';
   if (st?.runNote) return `none: ${st.runNote}`;
   if (run.reboot === 'none' || !run.notBefore || !run.expires) {
     return 'none: restart the VM and grow its filesystems yourself';
@@ -475,7 +478,7 @@ function Timeline({ order }: { order: MachineryOrder }) {
         {history.map((h, i) => (
           <ListItem key={`${h.phase}-${h.time}-${i}`} disableGutters>
             <ListItemText
-              primary={`${time(h.time)} · ${phaseTitle(h.phase)}`}
+              primary={`${time(h.time)} · ${historyTitle(h)}`}
               secondary={h.message ? localTimes(h.message) : h.message}
             />
           </ListItem>

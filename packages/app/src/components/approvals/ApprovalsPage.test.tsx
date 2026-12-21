@@ -136,6 +136,37 @@ async function render(
   return full;
 }
 
+/** An order whose change waits for approval (MOS#67, #122). */
+function changeOrder(name = 'ord-3'): MachineryOrder {
+  const o = order(name);
+  return {
+    ...o,
+    spec: {
+      ...o.spec,
+      parameters: { name: 'vm-a', size: 'small' },
+      rendered: {
+        effectiveParameters: {
+          name: 'vm-a',
+          size: 'small',
+          disk: '40',
+          hidden_param: 'x',
+        },
+        files: [{ path: 'clusters/hv/vm-a.yaml', content: 'kind: VM\n' }],
+      },
+      change: {
+        attempt: 1,
+        parameters: { size: 'medium' },
+        requestedBy: 'user:default/dev',
+      },
+    },
+    status: {
+      phase: 'ChangePROpen',
+      xrRef: { kind: 'NativeProxmoxVM', name: 'vm-a' },
+      change: { attempt: 1 },
+    },
+  };
+}
+
 describe('ApprovalsPage', () => {
   it('is for platform users only and asks the service nothing otherwise (#332)', async () => {
     const api = await render({}, '/approvals', [
@@ -276,6 +307,31 @@ describe('ApprovalsPage', () => {
     );
     // The order's files are not shown; its parameters are folded away.
     expect(screen.queryByText('clusters/hv/vm-a.yaml')).toBeNull();
+    expect(
+      screen.getByText('Parameters the order was placed with'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows only what a change changes, the rest folded away (#122)', async () => {
+    await render(
+      {
+        listOrders: jest.fn(async () => ({ items: [changeOrder()] })),
+        getOrder: jest.fn(async () => changeOrder()),
+      },
+      '/approvals?order=ord-3',
+    );
+    expect(
+      screen.getByText(
+        'Orders, changes and deletions waiting for a platform engineer',
+      ),
+    ).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'What changes' });
+    const rows = within(table).getAllByRole('row');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[1]).getByText('size')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('small')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('medium')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Parameters' })).toBeNull();
     expect(
       screen.getByText('Parameters the order was placed with'),
     ).toBeInTheDocument();

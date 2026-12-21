@@ -393,6 +393,11 @@ describe('OrderCards', () => {
       ),
     ).toBe('none: reboot none was asked for');
     expect(runText(undefined)).toBeUndefined();
+    const window = { reboot: 'evening', notBefore: 'a', expires: 'b' } as const;
+    expect(runText(window, { outcome: 'Withdrawn' })).toBe(
+      'none: change withdrawn',
+    );
+    expect(runText(window, { outcome: 'Failed' })).toBe('none: change failed');
   });
 
   it('offers no change while a change runs or outside Ready', async () => {

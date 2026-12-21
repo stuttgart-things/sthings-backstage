@@ -66,6 +66,7 @@ import {
 import { KEEP_LABELS } from '../catalog/keepLabels';
 import { phaseTitle } from '../orders/orderStatus';
 import {
+  changeRows,
   changeSummary,
   clusterOf,
   currentDecision,
@@ -540,7 +541,36 @@ export function ApprovalDetail({
               </Button>
             </Box>
           )}
-          {params.length > 0 && !teardown && (
+          {change && (
+            <>
+              <Typography variant="subtitle2" style={{ marginTop: 24 }}>
+                What changes
+              </Typography>
+              <Table size="small" aria-label="What changes">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Name</TableCell>
+                    <TableCell>Now</TableCell>
+                    <TableCell>After the change</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {changeRows(order).map(r => (
+                    <TableRow key={r.name}>
+                      <TableCell>{r.name}</TableCell>
+                      <TableCell style={{ wordBreak: 'break-all' }}>
+                        {r.current}
+                      </TableCell>
+                      <TableCell style={{ wordBreak: 'break-all' }}>
+                        {r.next}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </>
+          )}
+          {params.length > 0 && !teardown && !change && (
             <>
               <Typography variant="subtitle2" style={{ marginTop: 24 }}>
                 Parameters
@@ -548,7 +578,7 @@ export function ApprovalDetail({
               {paramTable}
             </>
           )}
-          {params.length > 0 && teardown && (
+          {params.length > 0 && (teardown || change) && (
             <Box mt={3}>
               <Accordion>
                 <AccordionSummary expandIcon={<ExpandMoreIcon />}>
@@ -615,7 +645,7 @@ export function ApprovalsPage() {
     <Page themeId="tool">
       <Header
         title="Approvals"
-        subtitle="Orders and deletions waiting for a platform engineer"
+        subtitle="Orders, changes and deletions waiting for a platform engineer"
       />
       <Content>
         {platform === undefined && <Progress />}
