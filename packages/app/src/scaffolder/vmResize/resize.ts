@@ -204,6 +204,9 @@ export const resizeWindow = (
   return undefined;
 };
 
+const formatMinutes = (m: number) =>
+  m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+
 /** "Sun, 20 Dec 2026, 19:00" in Europe/Berlin. */
 export const formatBerlin = (t: Date): string =>
   new Intl.DateTimeFormat('en-GB', {
@@ -302,11 +305,21 @@ export const summarize = (
     const what = restarted
       ? 'The VM is restarted and its filesystems grown'
       : 'The filesystems are grown';
-    const when =
-      input.reboot === 'now'
-        ? `right after the merge (if merged by ${formatBerlin(w.end)})`
-        : `on ${formatWindow(w)}`;
-    restart = `${what} ${when}, ${TIME_ZONE} time. If the pull request is merged after ${formatBerlin(w.end)}, nothing runs in the VM.`;
+    const left = Math.max(
+      0,
+      Math.floor((w.end.getTime() - now.getTime()) / 60000),
+    );
+    if (input.reboot === 'evening' && now >= w.start) {
+      // Inside tonight's window (#378): it is already running, only the
+      // minutes up to its end are left for the merge.
+      restart = `${what} as soon as the pull request is merged -- tonight's window is already open and ends at ${formatBerlin(w.end)}, ${TIME_ZONE} time. Only ${formatMinutes(left)} are left for the merge; after that nothing runs in the VM. Choose "From a time I choose" for a later evening.`;
+    } else {
+      const when =
+        input.reboot === 'now'
+          ? `right after the merge (if merged by ${formatBerlin(w.end)})`
+          : `on ${formatWindow(w)}`;
+      restart = `${what} ${when}, ${TIME_ZONE} time. If the pull request is merged after ${formatBerlin(w.end)}, nothing runs in the VM.`;
+    }
   }
   if (!unchanged && !restarted) {
     notes.push(
@@ -314,9 +327,23 @@ export const summarize = (
     );
   }
 
+  // The review page shows this line as it was when the field last rendered
+  // (#378): it does not move on by itself. So it names when it stops being
+  // true -- the window is fixed when the request is sent.
+  let run = '; no run';
+  if (w && input.reboot !== 'none') {
+    if (input.reboot === 'now') {
+      run = '; run right after the merge, for 24 hours from sending';
+    } else if (input.reboot === 'evening') {
+      const next = resizeWindow('evening', undefined, w.end)!;
+      run = `; run ${formatWindow(w)} if sent before ${formatBerlin(w.end)}, else ${formatWindow(next)}`;
+    } else {
+      run = `; run ${formatWindow(w)}`;
+    }
+  }
   const line = unchanged
     ? `${input.name} already is ${input.size}: no change`
-    : `${change}${w && input.reboot !== 'none' ? `; run ${input.reboot === 'now' ? `until ${formatBerlin(w.end)}` : formatWindow(w)}` : '; no run'}`;
+    : `${change}${run}`;
 
   return { change, notes, restart, unchanged, line };
 };
