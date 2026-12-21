@@ -1,3 +1,10 @@
+## [1.66.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.66.0...v1.66.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **orders:** approvals show only what a change changes, timeline titles by event ([#385](https://github.com/stuttgart-things/sthings-backstage/issues/385)) ([017208c](https://github.com/stuttgart-things/sthings-backstage/commit/017208c64f9e4df5b4771d430bcb4564eb80a24d)), closes [machinery-order-service#122](https://github.com/machinery-order-service/issues/122)
+
 # [1.66.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.65.0...v1.66.0) (2026-12-21)
 
 
