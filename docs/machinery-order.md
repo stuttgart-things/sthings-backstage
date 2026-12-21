@@ -226,7 +226,13 @@ error is not shown, as it may name internal hosts; it stays in
 ## Approvals page (`/approvals`, #331)
 
 For platform engineers (epic #328). The sidebar shows **Approvals** where
-`machineryOrder.zitadelProjectId` is set. The page lists
+`machineryOrder.zitadelProjectId` is set, and only to platform users (#332):
+members of `permission.templateAudience.platformGroups` (default
+`group:default/platform-team`, filled from the ZITADEL roles by the sign-in
+resolver). Anyone else who opens `/approvals` gets a note pointing to
+**My orders**, and the page sends no request to the order service. This only
+decides what is shown: who may approve what is still the order service's
+answer (ADR 0007), and `claims orders approve` is unaffected. The page lists
 `GET /api/orders/orders?approvable=true` (the orders in `PROpen` the user may
 approve now, as the order service decides) and keeps it current: it follows
 the watch of every visible order and reads the list again after a change

@@ -39,6 +39,7 @@ import ApprovalIcon from '@material-ui/icons/AssignmentTurnedIn';
 import OrdersIcon from '@material-ui/icons/ListAlt';
 import { usePermission } from '@backstage/plugin-permission-react';
 import { devToolsAdministerPermission } from '@backstage/plugin-devtools-common';
+import { usePlatformUser } from '../../scaffolder/machineryOrder/usePlatformUser';
 
 const useSidebarLogoStyles = makeStyles({
   root: {
@@ -81,15 +82,17 @@ const RagAiSidebarItem = () => {
 // Platform-only admin page (/devtools). Hidden unless the permission policy
 // grants devtools.administer, i.e. for platform-team.
 /**
- * Approvals (#331), where ordering through the order service is set up.
- * Who may approve what is the order service's answer: the page shows an
- * empty list to everyone else.
+ * Approvals (#331), where ordering through the order service is set up,
+ * and only for platform users (#332: platformGroups, fed by the ZITADEL
+ * roles). Who may approve what stays the order service's answer.
  */
 const ApprovalsSidebarItem = () => {
   const config = useApi(configApiRef);
+  const platform = usePlatformUser();
   if (!config.getOptionalString('machineryOrder.zitadelProjectId')) {
     return null;
   }
+  if (!platform) return null;
   return <SidebarItem icon={ApprovalIcon} to="approvals" text="Approvals" />;
 };
 

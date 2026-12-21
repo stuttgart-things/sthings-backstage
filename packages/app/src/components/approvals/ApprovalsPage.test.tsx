@@ -5,7 +5,7 @@ import {
   renderInTestApp,
   TestApiProvider,
 } from '@backstage/test-utils';
-import { configApiRef } from '@backstage/core-plugin-api';
+import { configApiRef, identityApiRef } from '@backstage/core-plugin-api';
 import { oidcAuthApiRef } from '../../apis';
 import {
   MachineryOrder,
@@ -85,7 +85,13 @@ const openWatch = () =>
       }),
   );
 
-async function render(api: Partial<MachineryOrderApi>, path = '/approvals') {
+const PLATFORM = ['user:default/pe', 'group:default/platform-team'];
+
+async function render(
+  api: Partial<MachineryOrderApi>,
+  path = '/approvals',
+  ownershipEntityRefs: string[] = PLATFORM,
+) {
   const full: MachineryOrderApi = {
     listTemplates: jest.fn(),
     getTemplate: jest.fn(),
@@ -109,6 +115,16 @@ async function render(api: Partial<MachineryOrderApi>, path = '/approvals') {
           new MockConfigApi({ machineryOrder: { zitadelProjectId: '123' } }),
         ],
         [oidcAuthApiRef, { getAccessToken: async () => TOKEN } as any],
+        [
+          identityApiRef,
+          {
+            getBackstageIdentity: async () => ({
+              type: 'user',
+              userEntityRef: ownershipEntityRefs[0],
+              ownershipEntityRefs,
+            }),
+          } as any,
+        ],
         [machineryOrderApiRef, full],
       ]}
     >
@@ -120,6 +136,17 @@ async function render(api: Partial<MachineryOrderApi>, path = '/approvals') {
 }
 
 describe('ApprovalsPage', () => {
+  it('is for platform users only and asks the service nothing otherwise (#332)', async () => {
+    const api = await render({}, '/approvals', [
+      'user:default/dev',
+      'group:default/team-a',
+    ]);
+    expect(await screen.findByText('Platform team only')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'My orders' })).toBeInTheDocument();
+    expect(api.listOrders).not.toHaveBeenCalled();
+    expect(api.watchOrders).not.toHaveBeenCalled();
+  });
+
   it('lists the approvable orders with the user token', async () => {
     const api = await render({});
     expect(await screen.findByText('harvester-vm · ord-1')).toBeInTheDocument();
