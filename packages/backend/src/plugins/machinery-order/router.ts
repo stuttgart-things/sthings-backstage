@@ -99,6 +99,8 @@ const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
  * the requester from the token. Which parameters may change is the
  * service's answer (400).
  */
+const REBOOT_MODES = ['now', 'evening', 'at', 'none'];
+
 export function changeBody(
   body: unknown,
 ): { body: Record<string, unknown> } | { error: string } {
@@ -136,6 +138,24 @@ export function changeBody(
   }
   if (typeof out.reason === 'string' && out.reason.length > MAX_DECISION_TEXT) {
     return { error: `reason: at most ${MAX_DECISION_TEXT} characters` };
+  }
+  // The VM resize run's window (machinery-order-service ADR 0009); the
+  // service checks the time itself.
+  if (b.reboot !== undefined && b.reboot !== null && b.reboot !== '') {
+    if (typeof b.reboot !== 'string' || !REBOOT_MODES.includes(b.reboot)) {
+      return { error: `reboot: one of ${REBOOT_MODES.join(', ')}` };
+    }
+    out.reboot = b.reboot;
+  }
+  if (b.rebootAt !== undefined && b.rebootAt !== null && b.rebootAt !== '') {
+    if (
+      typeof b.rebootAt !== 'string' ||
+      b.rebootAt.length > 40 ||
+      Number.isNaN(Date.parse(b.rebootAt))
+    ) {
+      return { error: 'rebootAt: an RFC 3339 time' };
+    }
+    out.rebootAt = new Date(b.rebootAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
   }
   return { body: out };
 }

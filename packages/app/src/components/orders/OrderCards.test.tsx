@@ -15,7 +15,7 @@ import {
   WatchOrderOptions,
 } from '../../scaffolder/machineryOrder/api';
 import { toMachineryOrderError } from '../../scaffolder/machineryOrder/errors';
-import { EntityOrderCards, OrderCards } from './OrderCards';
+import { EntityOrderCards, OrderCards, runText } from './OrderCards';
 
 const TOKEN = 'zitadel-token';
 
@@ -296,7 +296,10 @@ describe('OrderCards', () => {
       })),
       changeOrder: jest.fn(async () => {
         const o = order('Ready');
-        o.spec = { template: 'vm', change: { attempt: 2, parameters: { cpu: 4 } } };
+        o.spec = {
+          template: 'vm',
+          change: { attempt: 2, parameters: { cpu: 4 } },
+        };
         return o;
       }),
     });
@@ -324,6 +327,72 @@ describe('OrderCards', () => {
     expect(
       await screen.findByText(/Change requested \(cpu: 2 → 4\)/),
     ).toBeInTheDocument();
+  });
+
+  it('asks when a VM resize reaches the guest (resize run, ADR 0009)', async () => {
+    const ready = order('Ready', {
+      xrRef: { kind: 'NativeProxmoxVM', name: 'web-vm' },
+      revision: 1,
+      change: { attempt: 1, outcome: 'Changed', run: 'x/resize-web-vm.yaml' },
+    });
+    ready.metadata.resourceVersion = '9';
+    ready.spec = {
+      template: 'vm',
+      rendered: { parameters: { name: 'web', cpu: 2 } },
+      change: {
+        attempt: 1,
+        parameters: { cpu: 2 },
+        run: {
+          reboot: 'evening',
+          notBefore: '2026-12-21T18:00:00Z',
+          expires: '2026-12-21T21:00:00Z',
+        },
+      },
+    };
+    const { api } = await render({
+      getOrder: jest.fn(async () => ready),
+      getTemplate: jest.fn(async () => ({
+        metadata: { name: 'vm' },
+        spec: {
+          type: 'vm',
+          source: 'x',
+          parameters: [{ name: 'cpu', type: 'number', changeable: true }],
+        },
+        managementClusters: [],
+      })),
+      changeOrder: jest.fn(async () => order('ChangePROpen')),
+    });
+    expect(
+      await screen.findByText(/^evening, .* \(x\/resize-web-vm\.yaml\)$/),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
+    fireEvent.change(await screen.findByLabelText('cpu'), {
+      target: { value: '4' },
+    });
+    expect(
+      screen.getByLabelText('When should a new size reach the VM?'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Change order' }));
+    await waitFor(() =>
+      expect(api.changeOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        parameters: { cpu: 4 },
+        resourceVersion: '9',
+        reboot: 'evening',
+      }),
+    );
+  });
+
+  it('describes a change without a resize run', () => {
+    expect(runText({ reboot: 'none' })).toBe(
+      'none: restart the VM and grow its filesystems yourself',
+    );
+    expect(
+      runText(
+        { reboot: 'now', notBefore: 'a', expires: 'b' },
+        { runNote: 'reboot none was asked for' },
+      ),
+    ).toBe('none: reboot none was asked for');
+    expect(runText(undefined)).toBeUndefined();
   });
 
   it('offers no change while a change runs or outside Ready', async () => {

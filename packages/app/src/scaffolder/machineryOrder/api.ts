@@ -141,6 +141,25 @@ export interface ChangeInput {
   reason?: string;
   /** The order as the user saw it; the service answers 409 if it moved. */
   resourceVersion?: string;
+  /**
+   * When a VM's new size reaches the guest (the resize run restarts it and
+   * grows its filesystems): now, evening (the service's default), at
+   * (from rebootAt) or none.
+   */
+  reboot?: RebootMode;
+  /** RFC 3339, with reboot at. */
+  rebootAt?: string;
+}
+
+/** Reboot modes of a VM resize run (machinery-order-service ADR 0009). */
+export type RebootMode = 'now' | 'evening' | 'at' | 'none';
+
+/** `spec.change.run`: the window of a VM resize run. */
+export interface ChangeRun {
+  reboot?: RebootMode;
+  /** RFC 3339; absent with reboot none. */
+  notBefore?: string;
+  expires?: string;
 }
 
 /** `spec.change`: the latest change of an order (ADR 0009). */
@@ -154,6 +173,7 @@ export interface OrderChange {
   parameters?: Record<string, unknown>;
   autoMerge?: { rule?: string };
   decision?: OrderDecision;
+  run?: ChangeRun;
 }
 
 /** An order's lifetime (`spec.lifetime`, machinery-order-service ADR 0008). */
@@ -265,6 +285,10 @@ export interface MachineryOrder {
       /** Changed, Withdrawn or Failed; absent while it runs. */
       outcome?: string;
       delivery?: { pullRequest?: OrderPullRequest };
+      /** The resize run file the change writes. */
+      run?: string;
+      /** Why there is no resize run although the size changes. */
+      runNote?: string;
     };
     /** The change attempt in effect (absent = as ordered). */
     revision?: number;

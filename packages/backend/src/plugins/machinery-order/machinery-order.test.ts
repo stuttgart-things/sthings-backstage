@@ -1341,5 +1341,27 @@ describe('changeBody (machinery-order-service#67)', () => {
     expect(
       changeBody({ parameters: { size: 'l' }, reason: 'x'.repeat(501) }),
     ).toEqual({ error: 'reason: at most 500 characters' });
+    expect(changeBody({ parameters: { size: 'l' }, reboot: 'later' })).toEqual({
+      error: 'reboot: one of now, evening, at, none',
+    });
+    expect(
+      changeBody({ parameters: { size: 'l' }, reboot: 'at', rebootAt: 'x' }),
+    ).toEqual({ error: 'rebootAt: an RFC 3339 time' });
+  });
+
+  it('passes the resize run window (ADR 0009)', () => {
+    expect(
+      changeBody({
+        parameters: { size: 'large' },
+        reboot: 'at',
+        rebootAt: '2026-12-22T07:30:00+01:00',
+      }),
+    ).toEqual({
+      body: {
+        parameters: { size: 'large' },
+        reboot: 'at',
+        rebootAt: '2026-12-22T06:30:00Z',
+      },
+    });
   });
 });
