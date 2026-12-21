@@ -1,5 +1,6 @@
 import {
   byCreation,
+  changeRows,
   changeSummary,
   clusterOf,
   currentDecision,
@@ -109,6 +110,9 @@ describe('approvals helpers', () => {
     expect(isTeardown(c)).toBe(false);
     expect(currentDecision(c)).toBe(d);
     expect(changeSummary(c)).toBe('size: medium → large');
+    expect(changeRows(c)).toEqual([
+      { name: 'size', current: 'medium', next: 'large' },
+    ]);
     expect(decisionProblem('reject', '', false, true)).toMatch(
       /asked for the change/,
     );
