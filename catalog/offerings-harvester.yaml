@@ -10,14 +10,14 @@ kind: Resource
 metadata:
   name: offering-order-vm
   title: Order a VM
-  description: A virtual machine on Harvester, built from a golden VM template.
+  description: A virtual machine on Harvester, template "Crossplane Virtual Machine (Harvester)" in the catalog. The platform team approves it.
   annotations:
     backstage.stuttgart-things.com/offering-group: Order
     backstage.stuttgart-things.com/offering-order: '10'
     backstage.stuttgart-things.com/offering-icon: vm
   tags: [vm, harvester, self-service]
   links:
-    - url: portal:/create/templates/default/harvester-vm
+    - url: portal:/create/templates/default/order-from-catalog
       title: Order
     - url: portal:/catalog?filters[kind]=resource&filters[type]=vm
       title: My VMs
