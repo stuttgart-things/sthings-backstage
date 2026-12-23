@@ -7862,15 +7862,15 @@ __metadata:
   linkType: hard
 
 "@langchain/openai@npm:^1.6.2":
-  version: 1.8.6
-  resolution: "@langchain/openai@npm:1.8.6"
+  version: 1.9.0
+  resolution: "@langchain/openai@npm:1.9.0"
   dependencies:
     js-tiktoken: "npm:^1.0.12"
     openai: "npm:^7.47.0"
     zod: "npm:^4.6.6"
   peerDependencies:
-    "@langchain/core": ^1.5.1
-  checksum: 10c0/b1f3bf20b9cff0f550b9aa0e2275264e335f54fa74304bf3fbfb7516a603eeaf524e21cc7e7876fc77de33379f5b1d8828de2782f3269c65cee93ee5738ffa96
+    "@langchain/core": ^1.5.6
+  checksum: 10c0/ced1193811761b68adc465c530499b17b07ada383cd2ca38c32e614b8919c7b45b620bac32a8a9e7cc7bbc25a5bae32faa7463b5eeb42dbbea74b5144544284a
   languageName: node
   linkType: hard
 
