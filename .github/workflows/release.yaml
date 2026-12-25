@@ -98,14 +98,14 @@ jobs:
             echo "new_release_published=false" >> $GITHUB_OUTPUT
           fi
 
-  # Promote the freshly built image to GHCR under the new release tag.
+  # Promote the freshly built image (ghcr.io, build-<sha>) to the release tag.
   #
   # This lives here (not in crane-tag.yaml's `release: published` trigger)
   # because semantic-release publishes the GitHub Release with the default
   # GITHUB_TOKEN, and GitHub does not trigger workflows from GITHUB_TOKEN
   # events — so the `release: published` promotion never fired. Promoting
   # inline avoids that, and uses the commit that was actually built to
-  # ttl.sh (workflow_run.head_sha) rather than semantic-release's own
+  # ghcr.io (workflow_run.head_sha) rather than semantic-release's own
   # `chore(release) [skip ci]` commit (which has no image).
   promote-image:
     name: Promote release image to GHCR
@@ -118,21 +118,21 @@ jobs:
       packages: write
 
     env:
-      # The commit Docker Build & Push built to ttl.sh. For workflow_run this
+      # The commit Docker Build & Push built to ghcr.io. For workflow_run this
       # is the upstream run's head; for manual workflow_dispatch fall back to
       # the checked-out SHA.
       SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       VERSION: ${{ needs.release.outputs.new_release_version }}
 
     steps:
-      - name: Copy ttl.sh image to ghcr.io release tag
+      - name: Copy build image to the release tag
         uses: dagger/dagger-for-github@v8.4.1
         with:
           version: 0.21.12
           module: github.com/stuttgart-things/dagger/crane@v0.136.0
           call: >-
             copy
-            --source ttl.sh/stuttgart-things-sthings-backstage:${{ env.SOURCE_SHA }}
+            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ env.SOURCE_SHA }}
             --target ghcr.io/stuttgart-things/sthings-backstage:v${{ env.VERSION }}
             --target-registry ghcr.io
             --target-username ${{ github.actor }}
@@ -144,14 +144,14 @@ jobs:
           # the crane module only resolves env: for the password Secret.
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Copy ttl.sh image to ghcr.io latest
+      - name: Copy build image to latest
         uses: dagger/dagger-for-github@v8.4.1
         with:
           version: 0.21.12
           module: github.com/stuttgart-things/dagger/crane@v0.136.0
           call: >-
             copy
-            --source ttl.sh/stuttgart-things-sthings-backstage:${{ env.SOURCE_SHA }}
+            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ env.SOURCE_SHA }}
             --target ghcr.io/stuttgart-things/sthings-backstage:latest
             --target-registry ghcr.io
             --target-username ${{ github.actor }}
@@ -167,5 +167,5 @@ jobs:
         run: |
           echo "## 🚀 Release image promoted to GHCR" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Source:** \`ttl.sh/stuttgart-things-sthings-backstage:${SOURCE_SHA}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Source:** \`ghcr.io/stuttgart-things/sthings-backstage:build-${SOURCE_SHA}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Tags:** \`ghcr.io/stuttgart-things/sthings-backstage:v${VERSION}\`, \`:latest\`" >> $GITHUB_STEP_SUMMARY

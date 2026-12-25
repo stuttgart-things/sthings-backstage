@@ -47,25 +47,54 @@ jobs:
       - name: Write build info
         run: echo '{"sha":"${{ github.sha }}"}' > build-info.json
 
+      # main builds go to ghcr.io, because the release copies its image from
+      # there: ttl.sh is anonymous, drops the image after an hour and has had
+      # uploads that never finished. Everything else is throwaway: ttl.sh.
       - name: Set image name
         id: image-name
         run: |
-          echo "name=stuttgart-things-sthings-backstage" >> $GITHUB_OUTPUT
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "image=ghcr.io/stuttgart-things/sthings-backstage:build-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=ttl.sh/stuttgart-things-sthings-backstage:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Dagger Build and Push (ttl.sh)
-        id: build-image
-        # ttl.sh sometimes accepts an upload and never finishes it.
+      # Keep the engine pinned and bumped together with the
+      # stuttgart-things/dagger module versions (dagger.json engineVersion).
+      - name: Dagger Build and Push (ghcr.io)
+        if: github.ref == 'refs/heads/main'
         timeout-minutes: 15
         uses: dagger/dagger-for-github@v8.4.1
         with:
-          # Keep the engine pinned and bumped together with the
-          # stuttgart-things/dagger module versions (dagger.json engineVersion).
           version: 0.21.12
           module: github.com/stuttgart-things/dagger/docker@v0.136.0
           call: >-
             build-and-push
             --source .
-            --repository-name ${{ steps.image-name.outputs.name }}
+            --repository-name stuttgart-things/sthings-backstage
+            --registry-url ghcr.io
+            --registry-username env://REGISTRY_USERNAME
+            --registry-password env://REGISTRY_PASSWORD
+            --tag "build-${{ github.sha }}"
+            --dockerfile packages/backend/Dockerfile
+            --progress plain
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+        env:
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Dagger Build and Push (ttl.sh)
+        if: github.ref != 'refs/heads/main'
+        # ttl.sh sometimes accepts an upload and never finishes it.
+        timeout-minutes: 15
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: 0.21.12
+          module: github.com/stuttgart-things/dagger/docker@v0.136.0
+          call: >-
+            build-and-push
+            --source .
+            --repository-name stuttgart-things-sthings-backstage
             --registry-url ttl.sh
             --tag "${{ github.sha }}"
             --dockerfile packages/backend/Dockerfile
@@ -79,7 +108,7 @@ jobs:
       # templates with nunjitsu and no longer ships it.
       - name: Smoke test image (native modules)
         run: |
-          docker run --rm "ttl.sh/${{ steps.image-name.outputs.name }}:${{ github.sha }}" sh -c '
+          docker run --rm "${{ steps.image-name.outputs.image }}" sh -c '
             set -e
             node -e "const D=require(\"better-sqlite3\");const d=new D(\":memory:\");d.prepare(\"select 1\").get();d.close();console.log(\"ok: better-sqlite3\")"
             mkdocs --version
@@ -96,7 +125,7 @@ jobs:
             -e APP_BASE_URL=http://localhost:3000 \
             -e GITHUB_TOKEN=x -e GHE_TOKEN=x -e GHE_URL=ghe.example.com \
             -e GITHUB_CLIENT_ID=x -e GITHUB_CLIENT_SECRET=x \
-            "ttl.sh/${{ steps.image-name.outputs.name }}:${{ github.sha }}"
+            "${{ steps.image-name.outputs.image }}"
 
           ready() { [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:7007/.backstage/health/v1/readiness)" = 200 ]; }
           running() { [ "$(docker inspect -f '{{.State.Running}}' smoke)" = true ]; }
@@ -121,7 +150,7 @@ jobs:
         with:
           version: 0.21.12
           module: github.com/stuttgart-things/dagger/trivy@v0.136.0
-          call: scan-image --image-ref="ttl.sh/${{ steps.image-name.outputs.name }}:${{ github.sha }}" --severity="HIGH,CRITICAL" --trivy-version="0.64.1" export --path=/tmp/trivy-scan-report.json
+          call: scan-image --image-ref="${{ steps.image-name.outputs.image }}" --severity="HIGH,CRITICAL" --trivy-version="0.64.1" export --path=/tmp/trivy-scan-report.json
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
 
       - name: Upload scan report
@@ -150,14 +179,16 @@ jobs:
         run: |
           echo "## 🎉 Container Image Build Complete" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Image:** \`ttl.sh/${{ steps.image-name.outputs.name }}:${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** \`${{ steps.image-name.outputs.image }}\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Pull command:**" >> $GITHUB_STEP_SUMMARY
           echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ttl.sh/${{ steps.image-name.outputs.name }}:${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "docker pull ${{ steps.image-name.outputs.image }}" >> $GITHUB_STEP_SUMMARY
           echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "⏰ **Note:** ttl.sh images expire after 1 hour" >> $GITHUB_STEP_SUMMARY
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "⏰ **Note:** ttl.sh images expire after 1 hour" >> $GITHUB_STEP_SUMMARY
+          fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
           if command -v jq &> /dev/null; then
