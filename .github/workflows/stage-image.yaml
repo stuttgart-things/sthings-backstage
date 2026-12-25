@@ -1,5 +1,5 @@
 ---
-name: Stage Image (ttl.sh -> ghcr.io)
+name: Stage Image (build -> ghcr.io)
 on:
   workflow_dispatch:
     inputs:
@@ -26,7 +26,11 @@ jobs:
   stage:
     uses: stuttgart-things/github-workflow-templates/.github/workflows/call-stage-image.yaml@27ec1fc04fac8e0e7fcc1c57094575fa1ca34eec # v2.2.0
     with:
-      source-image: ttl.sh/stuttgart-things-sthings-backstage:${{ github.sha }}
+      # main builds are on ghcr.io, branch builds on ttl.sh (for an hour).
+      source-image: >-
+        ${{ github.ref == 'refs/heads/main'
+        && format('ghcr.io/stuttgart-things/sthings-backstage:build-{0}', github.sha)
+        || format('ttl.sh/stuttgart-things-sthings-backstage:{0}', github.sha) }}
       target-image: ghcr.io/stuttgart-things/sthings-backstage:${{ inputs.tag }}
       target-registry: ghcr.io
       platform: ${{ inputs.platform }}

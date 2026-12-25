@@ -37,14 +37,14 @@ jobs:
           echo "release_tag=${TAG}" >> $GITHUB_OUTPUT
           echo "sha=${{ github.sha }}" >> $GITHUB_OUTPUT
 
-      - name: Copy ttl.sh image to ghcr.io release tag
+      - name: Copy build image to the release tag
         uses: dagger/dagger-for-github@v8.4.1
         with:
           version: 0.21.12
           module: github.com/stuttgart-things/dagger/crane@v0.136.0
           call: >-
             copy
-            --source ttl.sh/stuttgart-things-sthings-backstage:${{ steps.vars.outputs.sha }}
+            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ steps.vars.outputs.sha }}
             --target ghcr.io/stuttgart-things/sthings-backstage:${{ steps.vars.outputs.release_tag }}
             --target-registry ghcr.io
             --target-username ${{ github.actor }}
@@ -60,5 +60,5 @@ jobs:
         run: |
           echo "## Image Tagged" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Source:** \`ttl.sh/stuttgart-things-sthings-backstage:${{ steps.vars.outputs.sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Source:** \`ghcr.io/stuttgart-things/sthings-backstage:build-${{ steps.vars.outputs.sha }}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Tagged:** \`ghcr.io/stuttgart-things/sthings-backstage:${{ steps.vars.outputs.release_tag }}\`" >> $GITHUB_STEP_SUMMARY
