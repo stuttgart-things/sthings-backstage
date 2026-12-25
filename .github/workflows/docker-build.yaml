@@ -54,6 +54,8 @@ jobs:
 
       - name: Dagger Build and Push (ttl.sh)
         id: build-image
+        # ttl.sh sometimes accepts an upload and never finishes it.
+        timeout-minutes: 15
         uses: dagger/dagger-for-github@v8.4.1
         with:
           # Keep the engine pinned and bumped together with the
