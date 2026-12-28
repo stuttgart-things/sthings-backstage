@@ -1,3 +1,10 @@
+# [1.67.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.66.1...v1.67.0) (2026-12-28)
+
+
+### Features
+
+* **orders:** tear down an order from its page ([#390](https://github.com/stuttgart-things/sthings-backstage/issues/390)) ([41416b5](https://github.com/stuttgart-things/sthings-backstage/commit/41416b51bacf61f0e204b98f6372e9844c0fa3a4))
+
 ## [1.66.1](https://github.com/stuttgart-things/sthings-backstage/compare/v1.66.0...v1.66.1) (2026-12-21)
 
 
