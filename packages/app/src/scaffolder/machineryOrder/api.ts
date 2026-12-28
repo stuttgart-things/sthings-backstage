@@ -121,6 +121,14 @@ export interface DismissInput {
   resourceVersion?: string;
 }
 
+/** Body of a teardown (machinery-order-service ADR 0003). */
+export interface TeardownInput {
+  /** Shown in the delete-claim pull request. */
+  reason?: string;
+  /** The order as the user saw it; the service answers 409 if it moved. */
+  resourceVersion?: string;
+}
+
 /** Body of an extend (machinery-order-service#30); empty = by the lifetime it was ordered with. */
 export interface ExtendInput {
   /** New lifetime from now, e.g. 7d. */
@@ -391,6 +399,16 @@ export interface MachineryOrderApi {
     input: DismissInput,
   ): Promise<MachineryOrder>;
   /**
+   * Asks for the removal of what the order built: the service opens a
+   * delete-claim pull request that an approver or a person merges. 409 while
+   * a change or a teardown runs.
+   */
+  teardownOrder(
+    id: string,
+    token: string,
+    input: TeardownInput,
+  ): Promise<MachineryOrder>;
+  /**
    * Moves the expiry of an order with a lifetime later, up to its limit.
    * The service answers 400 past the limit, 409 without a lifetime.
    */
@@ -508,6 +526,18 @@ export class MachineryOrderClient implements MachineryOrderApi {
   ): Promise<MachineryOrder> {
     return this.send(
       `/orders/${segment(id, 'order ID')}/dismiss`,
+      token,
+      input,
+    );
+  }
+
+  async teardownOrder(
+    id: string,
+    token: string,
+    input: TeardownInput,
+  ): Promise<MachineryOrder> {
+    return this.send(
+      `/orders/${segment(id, 'order ID')}/teardown`,
       token,
       input,
     );

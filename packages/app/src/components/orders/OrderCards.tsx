@@ -49,6 +49,7 @@ import { TemplateParameter } from '../../scaffolder/machineryOrder/effectiveSche
 import {
   canChange,
   canExtend,
+  canTeardown,
   changeText,
   currentParameters,
   durationText,
@@ -60,6 +61,7 @@ import {
   historyTitle,
   showUsage,
   summarize,
+  teardownAsked,
   untilText,
   usageParts,
 } from './orderStatus';
@@ -663,6 +665,104 @@ export function ExtendAction({
   );
 }
 
+/**
+ * "Tear down" for an order that is built or being built: after a
+ * confirmation, `POST /api/orders/orders/:id/teardown`. The service opens a
+ * delete-claim pull request; nothing is removed before someone approves it
+ * under /approvals or merges it. Its refusals (404, 409) are shown as they
+ * are.
+ */
+export function TeardownAction({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  const api = useApi(machineryOrderApiRef);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const id = order.metadata.name;
+  if (teardownAsked(order)) {
+    return (
+      <Box mt={1}>
+        <Typography variant="body2" role="status">
+          Removal requested. Its pull request follows, then someone approves it.
+        </Typography>
+      </Box>
+    );
+  }
+  if (!canTeardown(order) || !state.token) return null;
+  const token = state.token;
+  const xr = order.status?.xrRef;
+  const what = xr?.kind && xr.name ? `${xr.kind} ${xr.name}` : 'the resource';
+
+  const teardown = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const updated = await api.teardownOrder(id, token, {
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        resourceVersion: order.metadata.resourceVersion,
+      });
+      if (updated?.metadata?.name) state.replace(updated);
+      setReason('');
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Box mt={1}>
+      <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
+        Tear down
+      </Button>
+      {problem && (
+        <Typography
+          variant="body2"
+          color="error"
+          role="alert"
+          style={{ marginTop: 8 }}
+        >
+          {problem}
+        </Typography>
+      )}
+      <Dialog open={open} onClose={() => !busy && setOpen(false)}>
+        <DialogTitle>Tear down order {id}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            This asks for the removal of {what} with everything in it. The order
+            service opens a pull request; once it is approved, the removal
+            cannot be undone.
+          </DialogContentText>
+          <TextField
+            id={`teardown-reason-${id}`}
+            label="Reason (shown in the pull request)"
+            value={reason}
+            onChange={e => setReason(e.target.value)}
+            fullWidth
+            margin="dense"
+            inputProps={{ maxLength: 500 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button color="primary" onClick={teardown} disabled={busy}>
+            Tear down order
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
 /** The status card's body for a loaded order. */
 function OrderStatusContent({
   order,
@@ -716,6 +816,7 @@ function OrderStatusContent({
       />
       <ChangeAction order={order} state={state} />
       <ExtendAction order={order} state={state} />
+      <TeardownAction order={order} state={state} />
       <DismissAction order={order} state={state} />
       <Timeline order={order} />
     </>

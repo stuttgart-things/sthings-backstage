@@ -419,6 +419,38 @@ export function canExtend(order: MachineryOrder): boolean {
   return true;
 }
 
+/** The phases a teardown may start from while the order still stands. */
+const TEARDOWN_PHASES = ['Merged', 'Applied', 'Recovered', 'Building', 'Ready'];
+
+/**
+ * Whether to offer "Tear down": the order's files are merged, and neither a
+ * change nor a teardown runs. As the service decides (Teardownable), except
+ * Deleted: there is nothing left to remove for the orderer.
+ */
+export function canTeardown(order: MachineryOrder): boolean {
+  return (
+    TEARDOWN_PHASES.includes(order.status?.phase ?? '') &&
+    isOver(order.spec?.change, order.status?.change) &&
+    isOver(order.spec?.teardown, order.status?.teardown)
+  );
+}
+
+/** Whether a teardown was asked for and the phase does not show it yet. */
+export function teardownAsked(order: MachineryOrder): boolean {
+  return (
+    TEARDOWN_PHASES.includes(order.status?.phase ?? '') &&
+    !isOver(order.spec?.teardown, order.status?.teardown)
+  );
+}
+
+/** Whether a change or teardown was never asked for, or has its outcome. */
+function isOver(
+  asked?: { attempt?: number },
+  st?: { attempt?: number; outcome?: string },
+): boolean {
+  return !asked || (!!st && st.attempt === asked.attempt && !!st.outcome);
+}
+
 /**
  * The parameters the order is built with now: the render of the change in
  * effect (`status.revision`), else the intake's, with the values the

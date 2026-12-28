@@ -70,6 +70,7 @@ async function render(
     rejectOrder: jest.fn(),
     dismissOrder: jest.fn(),
     extendOrder: jest.fn(),
+    teardownOrder: jest.fn(),
     changeOrder: jest.fn(),
     ...api,
   };
@@ -432,6 +433,64 @@ describe('OrderCards', () => {
     expect(
       screen.queryByRole('button', { name: 'Extend' }),
     ).not.toBeInTheDocument();
+  });
+
+  it('asks for a teardown after a confirmation', async () => {
+    const ready = order('Ready', {
+      xrRef: { kind: 'MicroVM', name: 'probe' },
+    });
+    ready.metadata.resourceVersion = '5';
+    const { api } = await render({
+      getOrder: jest.fn(async () => ready),
+      // As the service answers: asked for, the phase has not moved yet.
+      teardownOrder: jest.fn(async () => {
+        const o = order('Ready');
+        o.spec = { ...o.spec, teardown: { attempt: 1 } };
+        return o;
+      }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Tear down' }));
+    expect(
+      await screen.findByText(/the removal of MicroVM probe/),
+    ).toBeInTheDocument();
+    expect(api.teardownOrder).not.toHaveBeenCalled();
+    fireEvent.change(
+      screen.getByLabelText('Reason (shown in the pull request)'),
+      { target: { value: ' test done ' } },
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Tear down order' }));
+    await waitFor(() =>
+      expect(api.teardownOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        reason: 'test done',
+        resourceVersion: '5',
+      }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Removal requested',
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Tear down' }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("shows the service's refusal of a teardown", async () => {
+    await render({
+      getOrder: jest.fn(async () => order('Ready')),
+      teardownOrder: jest.fn(async () => {
+        throw toMachineryOrderError(409, {
+          error: 'a change of the order is running',
+        });
+      }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Tear down' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Tear down order' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /a change of the order is running/i,
+    );
   });
 
   it("shows the service's refusal of a dismiss (#368)", async () => {
