@@ -10,6 +10,7 @@ import {
   changeBody,
   extendBody,
   listQuery,
+  teardownBody,
 } from './router';
 import { filterBlock, splitBlocks } from './sse';
 
@@ -574,6 +575,56 @@ describe('approvals (#329)', () => {
       expect(svc.seen.map(x => [x.path, x.body])).toEqual([
         ['/api/v1/orders/ord-1/extend', { lifetime: '7d' }],
         ['/api/v1/orders/ord-2/extend', {}],
+      ]);
+      expect(svc.seen[0].authorization).toBe(`Bearer ${TOKEN}`);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
+  it('passes a teardown on to the service (machinery-order-service ADR 0003)', async () => {
+    expect(
+      teardownBody({ reason: ' done ', autoMerge: true, requestedBy: 'x' }),
+    ).toEqual({ body: { reason: 'done' } });
+    expect(teardownBody(undefined)).toEqual({ body: {} });
+    expect(teardownBody({ reason: 1 })).toEqual({
+      error: 'reason must be a string',
+    });
+    expect(teardownBody({ reason: 'x'.repeat(501) })).toEqual({
+      error: 'reason: at most 500 characters',
+    });
+
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders/ord-1/teardown': {
+        status: 202,
+        body: order('Ready'),
+      },
+      'POST /api/v1/orders/ord-2/teardown': {
+        status: 409,
+        body: { error: 'a change of the order is running' },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      expect(
+        (
+          await post(`${s.url}/orders/ord-1/teardown`, {
+            reason: 'done',
+            resourceVersion: '5',
+            autoMerge: true,
+          })
+        ).status,
+      ).toBe(202);
+      const refused = await post(`${s.url}/orders/ord-2/teardown`, {});
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).error).toContain('is running');
+      expect(svc.seen.map(x => [x.path, x.body])).toEqual([
+        [
+          '/api/v1/orders/ord-1/teardown',
+          { reason: 'done', resourceVersion: '5' },
+        ],
+        ['/api/v1/orders/ord-2/teardown', {}],
       ]);
       expect(svc.seen[0].authorization).toBe(`Bearer ${TOKEN}`);
     } finally {

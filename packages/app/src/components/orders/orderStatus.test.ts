@@ -6,6 +6,7 @@ import {
 import {
   canChange,
   canExtend,
+  canTeardown,
   changeText,
   currentParameters,
   durationText,
@@ -18,6 +19,7 @@ import {
   phaseTitle,
   showUsage,
   summarize,
+  teardownAsked,
   localTimes,
   untilText,
   usageParts,
@@ -302,6 +304,51 @@ describe('lifetime (machinery-order-service#30)', () => {
     ).toBe(false);
     expect(expiresAtOf(o('Ready'))).toBe('2030-01-01T00:00:00Z');
     expect(expiresAtOf(o('Failed'))).toBeUndefined();
+  });
+});
+
+describe('teardown of an order (machinery-order-service ADR 0003)', () => {
+  it('is offered once the files are merged and while nothing else runs', () => {
+    for (const p of ['Merged', 'Applied', 'Recovered', 'Building', 'Ready']) {
+      expect(canTeardown(order(p))).toBe(true);
+    }
+    for (const p of [
+      'PROpen',
+      'ChangePROpen',
+      'TeardownPROpen',
+      'TearingDown',
+      'Deleted',
+      'Failed',
+      undefined,
+    ]) {
+      expect(canTeardown(order(p))).toBe(false);
+    }
+    const change = { spec: { change: { attempt: 2 } } };
+    expect(canTeardown(order('Ready', change))).toBe(false);
+    expect(
+      canTeardown(
+        order('Ready', {
+          ...change,
+          status: { change: { attempt: 2, outcome: 'Changed' } },
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('is asked for until the phase or its outcome says so', () => {
+    const spec = { teardown: { attempt: 2 } };
+    const before = { attempt: 1, outcome: 'Withdrawn' };
+    const asked = order('Ready', { spec, status: { teardown: before } });
+    expect(teardownAsked(asked)).toBe(true);
+    expect(canTeardown(asked)).toBe(false);
+    expect(teardownAsked(order('TeardownPROpen', { spec }))).toBe(false);
+    const withdrawn = order('Ready', {
+      spec,
+      status: { teardown: { attempt: 2, outcome: 'Withdrawn' } },
+    });
+    expect(teardownAsked(withdrawn)).toBe(false);
+    expect(canTeardown(withdrawn)).toBe(true);
+    expect(teardownAsked(order('Ready'))).toBe(false);
   });
 });
 

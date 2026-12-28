@@ -136,6 +136,7 @@ Backstage's own token never reaches the service.
 | `POST /api/orders/orders/:id/approve` | `POST /api/v1/orders/{id}/approve`, body `{comment?, resourceVersion?}` |
 | `POST /api/orders/orders/:id/reject` | `POST /api/v1/orders/{id}/reject`, body `{reason, resourceVersion?}` (reason required) |
 | `POST /api/orders/orders/:id/dismiss` | `POST /api/v1/orders/{id}/dismiss`, body `{resourceVersion?}` (#368) |
+| `POST /api/orders/orders/:id/teardown` | `POST /api/v1/orders/{id}/teardown`, body `{reason?, resourceVersion?}` |
 
 Status and body of the service are passed through, so a field can show 400
 field errors, "login expired" (401) and "identity provider unavailable"
@@ -284,6 +285,13 @@ a confirmation the card sends `POST /api/orders/orders/:id/dismiss` with the
 `resourceVersion` it shows; the order service checks that nothing of the
 order is left (pull request, file, resource) and closes it as `Dismissed`.
 Its refusal (409, with the reason) or 403 (not your order) is shown as it is.
+
+**Tear down.** An order that is built or being built has a "Tear down" button,
+as long as no change or teardown runs. After a confirmation, with an optional
+reason, the card sends `POST /api/orders/orders/:id/teardown`. The order service
+opens a delete-claim pull request; nothing is removed before someone approves it
+under `/approvals` or merges it. Same as `claims orders teardown`, without its
+`--auto-merge`.
 
 **How to use.** `GET /api/orders/orders/:id/usage`, the same text as the
 claims CLI and the orders UI. Shown only while the order is Ready and has a

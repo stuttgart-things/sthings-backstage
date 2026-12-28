@@ -204,6 +204,30 @@ export function decisionBody(
 }
 
 /**
+ * The body of a teardown for the service (ADR 0003): `reason` and
+ * `resourceVersion`. Never `autoMerge` or `requestedBy`, as for a change.
+ */
+export function teardownBody(
+  body: unknown,
+): { body: Record<string, string> } | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const out: Record<string, string> = {};
+  for (const key of ['reason', 'resourceVersion']) {
+    const v = b[key];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string') return { error: `${key} must be a string` };
+    out[key] = key === 'reason' ? v.trim() : v;
+  }
+  if ((out.reason ?? '').length > MAX_DECISION_TEXT) {
+    return { error: `reason: at most ${MAX_DECISION_TEXT} characters` };
+  }
+  return { body: out };
+}
+
+/**
  * Read routes of the order service for the scaffolder fields (#291, option i):
  *
  *   GET /templates            the catalog the caller may order from
@@ -223,6 +247,8 @@ export function decisionBody(
  *                             machinery-order-service#30)
  *   POST /orders/:id/change   change parameters of a Ready order ({parameters,
  *                             reason?, resourceVersion?}, machinery-order-service#67)
+ *   POST /orders/:id/teardown ask for the removal of what it built ({reason?,
+ *                             resourceVersion?}, machinery-order-service ADR 0003)
  *
  * Backstage decides nothing itself: who may approve, and whether the order
  * still can be, is the order service's answer (403, 409), passed through
@@ -348,7 +374,7 @@ export function createOrdersRouter(
 
   const decide =
     (
-      verb: 'approve' | 'reject' | 'dismiss' | 'extend' | 'change',
+      verb: 'approve' | 'reject' | 'dismiss' | 'extend' | 'change' | 'teardown',
       shape: (
         body: unknown,
       ) => { body: Record<string, unknown> } | { error: string },
@@ -395,6 +421,9 @@ export function createOrdersRouter(
   // Which parameters may change, and who may, is the service's answer
   // (400 with fields, 403/404, 409 while not Ready or its files moved on).
   router.post('/orders/:id/change', json, decide('change', changeBody));
+  // Opens a delete-claim pull request; whether it may start is the service's
+  // answer (404 for an order the user may not see, 409 while a change runs).
+  router.post('/orders/:id/teardown', json, decide('teardown', teardownBody));
 
   /**
    * The order's changes as server-sent events: `event: order` with the
