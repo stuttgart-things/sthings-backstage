@@ -14,6 +14,7 @@ import {
   EXPIRY_REQUESTER,
   hasOrderId,
   isSettled,
+  orderTitle,
   orderIdOf,
   historyTitle,
   phaseTitle,
@@ -82,6 +83,83 @@ describe('summarize: who the order waits on (stuttgart-things#5149)', () => {
     );
     expect(s.waitingOn.who).toBe('autoMerge');
     expect(s.waitingOn.pullRequest).toEqual(pr);
+  });
+
+  describe('after a decision, while the pull request is still open', () => {
+    const dec = (decision: string) => ({
+      decision,
+      by: 'user:default/jane',
+      at: '2026-12-29T15:48:23Z',
+    });
+    const cond = (type: string, status: string, reason: string, m: string) => ({
+      conditions: [{ type, status, reason, message: m }],
+    });
+
+    it('waits for the checks, no longer for approval', () => {
+      const o = order('PROpen', {
+        spec: { decision: dec('Approved') },
+        status: {
+          delivery: { pullRequest: pr },
+          ...cond(
+            'Approval',
+            'Unknown',
+            'Waiting',
+            'waiting for checks: validate-templates',
+          ),
+        },
+      });
+      expect(orderTitle(o)).toBe('Approved, waiting for checks');
+      expect(summarize(o)).toMatchObject({
+        phase: 'PROpen',
+        title: 'Approved, waiting for checks',
+        waitingOn: { who: 'service', pullRequest: pr },
+      });
+      expect(summarize(o).waitingOn.text).toContain('validate-templates');
+    });
+
+    it('says why an approved pull request is not merged', () => {
+      const s = summarize(
+        order('PROpen', {
+          spec: { decision: dec('Approved') },
+          status: cond(
+            'Approval',
+            'False',
+            'ChecksFailed',
+            'not merging, failed: lint; a human decides',
+          ),
+        }),
+      );
+      expect(s.title).toBe('Approved, but not merged');
+      expect(s.waitingOn.who).toBe('platform');
+      expect(s.waitingOn.text).toContain('failed: lint');
+    });
+
+    it('takes the decision of the change or teardown, not the order one', () => {
+      const spec = { decision: dec('Approved') };
+      expect(orderTitle(order('TeardownPROpen', { spec }))).toBe(
+        'Removal waiting for approval',
+      );
+      expect(
+        orderTitle(
+          order('TeardownPROpen', {
+            spec: { ...spec, teardown: { decision: dec('Approved') } },
+          }),
+        ),
+      ).toBe('Removal approved, waiting for checks');
+      expect(
+        orderTitle(
+          order('ChangePROpen', {
+            spec: { ...spec, change: { decision: dec('Rejected') } },
+          }),
+        ),
+      ).toBe('Change rejected, being closed');
+    });
+
+    it('changes nothing once the order moved on', () => {
+      expect(
+        orderTitle(order('Building', { spec: { decision: dec('Approved') } })),
+      ).toBe('Being provisioned');
+    });
   });
 
   it('TeardownPROpen: the teardown pull request, not the order one', () => {

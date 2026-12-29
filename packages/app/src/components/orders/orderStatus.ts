@@ -13,6 +13,7 @@ import {
   OrderUsage,
   OrderUsagePart,
 } from '../../scaffolder/machineryOrder/api';
+import { currentDecision } from '../approvals/approvals';
 
 /**
  * The order ID on an entity. The sthings-vms provider copies it from the
@@ -127,6 +128,63 @@ export function phaseTitle(phase: string | undefined): string {
   return TITLES[phase] ?? phase;
 }
 
+/** What waits in each approval phase, and the condition its decision sets. */
+const DECIDED: Record<string, { subject: string; condition: string }> = {
+  PROpen: { subject: '', condition: 'Approval' },
+  ChangePROpen: { subject: 'Change ', condition: 'ChangeApproval' },
+  TeardownPROpen: { subject: 'Removal ', condition: 'TeardownApproval' },
+};
+
+/**
+ * The state between a decision and its effect: the order stays in its
+ * approval phase until the service merged (once the checks pass) or closed
+ * the pull request. Undefined while nobody decided.
+ */
+function decided(
+  order: MachineryOrder,
+): { title: string; waitingOn: WaitingOn } | undefined {
+  const what = DECIDED[order.status?.phase ?? ''];
+  const decision = currentDecision(order)?.decision;
+  if (!what || !decision) return undefined;
+  const title = (text: string) =>
+    what.subject ? `${what.subject}${text.toLowerCase()}` : text;
+  if (decision !== 'Approved') {
+    return {
+      title: title('Rejected, being closed'),
+      waitingOn: {
+        who: 'service',
+        text: 'The order service: it closes the pull request',
+      },
+    };
+  }
+  const c = order.status?.conditions?.find(x => x.type === what.condition);
+  if (c?.status === 'False') {
+    return {
+      title: title('Approved, but not merged'),
+      waitingOn: {
+        who: 'platform',
+        text: `The platform team: ${c.message || 'the pull request cannot be merged'}`,
+      },
+    };
+  }
+  const checks = c?.reason === 'Waiting' && c.message ? ` (${c.message})` : '';
+  return {
+    title: title('Approved, waiting for checks'),
+    waitingOn: {
+      who: 'service',
+      text: `The checks of the pull request${checks}: the order service merges it once they pass`,
+    },
+  };
+}
+
+/**
+ * The order's phase in the orderer's words, with its decision: an approved
+ * order whose pull request is still open no longer waits for approval.
+ */
+export function orderTitle(order: MachineryOrder): string {
+  return decided(order)?.title ?? phaseTitle(order.status?.phase);
+}
+
 /** The management cluster of the order, once the service placed it. */
 export function managementClusterOf(order: MachineryOrder): string | undefined {
   return (
@@ -166,6 +224,17 @@ const NEXT_STEP_FAILED =
  * (stuttgart-things#5149, Baustein B), and for Failed the next step.
  */
 export function summarize(order: MachineryOrder): OrderSummary {
+  const summary = summarizePhase(order);
+  const d = decided(order);
+  if (!d) return summary;
+  return {
+    ...summary,
+    title: d.title,
+    waitingOn: { ...d.waitingOn, pullRequest: summary.waitingOn.pullRequest },
+  };
+}
+
+function summarizePhase(order: MachineryOrder): OrderSummary {
   const phase = order.status?.phase || 'Ordered';
   const cluster = managementClusterOf(order);
   const onCluster = cluster ? ` on ${cluster}` : ' on the management cluster';
@@ -286,6 +355,13 @@ export function summarize(order: MachineryOrder): OrderSummary {
         waitingOn: { who: 'service', text: 'The order service' },
       };
   }
+}
+
+/** Whether an open pull request of the order waits for a decision. */
+export function waitsForApproval(phase: string | undefined): boolean {
+  return (
+    phase === 'PROpen' || phase === 'ChangePROpen' || phase === 'TeardownPROpen'
+  );
 }
 
 /**

@@ -25,7 +25,8 @@ import {
   MachineryOrderError,
 } from '../../scaffolder/machineryOrder/errors';
 import { useOrderToken } from '../../scaffolder/machineryOrder/useOrderToken';
-import { isSettled } from './orderStatus';
+import { currentDecision } from '../approvals/approvals';
+import { isSettled, waitsForApproval } from './orderStatus';
 
 /** How often the order is read while the stream is not open. */
 export const POLL_INTERVAL_MS = 15_000;
@@ -259,4 +260,40 @@ export function useOrderUsage(
   }, [api, id, token, ready, renderedAt]);
 
   return state;
+}
+
+/**
+ * Whether the user may approve what the order waits for now: the order, its
+ * change or its teardown. The order service decides, through its
+ * `approvable` list; with `selfApproval` in the rule that includes the
+ * user's own order. Asked once per phase, and not after a decision. A
+ * failed request means no hint, never an error on the card.
+ */
+export function useMayApprove(
+  token: string | undefined,
+  order: MachineryOrder,
+): boolean {
+  const api = useApi(machineryOrderApiRef);
+  const id = order.metadata.name;
+  const phase = order.status?.phase;
+  const open = waitsForApproval(phase) && !currentDecision(order);
+  const [may, setMay] = useState(false);
+
+  useEffect(() => {
+    setMay(false);
+    if (!token || !open) return undefined;
+    let cancelled = false;
+    api.listOrders(token, { approvable: true }).then(
+      list => {
+        if (cancelled) return;
+        setMay((list.items ?? []).some(o => o.metadata.name === id));
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, token, id, phase, open]);
+
+  return may && open;
 }
