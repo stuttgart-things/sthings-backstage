@@ -1,3 +1,10 @@
+# [1.69.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.68.0...v1.69.0) (2026-12-29)
+
+
+### Features
+
+* **orders:** tell the user when they can approve an order themselves ([#391](https://github.com/stuttgart-things/sthings-backstage/issues/391)) ([fcd79cd](https://github.com/stuttgart-things/sthings-backstage/commit/fcd79cd3a38ad92bcddd9d749d248aa988ea3911))
+
 # [1.68.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.67.0...v1.68.0) (2026-12-29)
 
 
