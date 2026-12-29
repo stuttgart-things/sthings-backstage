@@ -1,3 +1,10 @@
+# [1.68.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.67.0...v1.68.0) (2026-12-29)
+
+
+### Features
+
+* **offerings:** Micro-VM card for LabUL ([#392](https://github.com/stuttgart-things/sthings-backstage/issues/392)) ([f82e954](https://github.com/stuttgart-things/sthings-backstage/commit/f82e954275d023ba15cc1ef0b23af845121525c5))
+
 # [1.67.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.66.1...v1.67.0) (2026-12-28)
 
 
