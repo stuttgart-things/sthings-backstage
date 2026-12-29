@@ -50,7 +50,14 @@ Location `sthings-backstage-offerings` in that instance's catalog index
 | sthings-dev (LabUL, LabDA) | [`catalog/offerings.yaml`](../catalog/offerings.yaml)                     | [`services/sthings-dev/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-dev/catalog-index.yaml)             |
 | sthings-harvester          | [`catalog/offerings-harvester.yaml`](../catalog/offerings-harvester.yaml) | [`services/sthings-harvester/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-harvester/catalog-index.yaml) |
 
-Both files use the same entity names; each instance loads only one. Link
+LabUL also loads [`catalog/offerings-labul.yaml`](../catalog/offerings-labul.yaml)
+(Location `sthings-backstage-offerings-labul` in
+[`services/sthings-labul/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-labul/catalog-index.yaml)):
+offerings only LabUL has, such as the Micro-VM. Its names must not repeat one
+of `offerings.yaml`.
+
+The dev and Harvester files use the same entity names; each instance loads
+only one of the two. Link
 only templates the instance has: a button to a missing template leads to
 an empty page.
 Not in `app-config.yaml`: the deployed instances load only their mounted
@@ -60,6 +67,11 @@ catalog file; the owner should be the team's group.
 
 To link straight to one scaffolder template, use
 `portal:/create/templates/default/<template-name>`.
+
+Form fields can be set in the link with `?formData=<URL-encoded JSON>`. The
+Micro-VM offering picks its template in "Order from catalog" that way:
+`?formData=%7B%22template%22%3A%22micro-vm%22%7D` is `{"template":"micro-vm"}`.
+A template the user may not order is dropped by the form.
 
 The Links card on the offering's own catalog page shows `portal:` links as
 they are; use the buttons on `/offerings`.

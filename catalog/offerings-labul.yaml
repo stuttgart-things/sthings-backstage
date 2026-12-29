@@ -1,0 +1,30 @@
+# Offerings only LabUL has, next to the shared ones in offerings.yaml.
+# Schema: docs/offerings.md. Registered as Location
+# sthings-backstage-offerings-labul in backstage-resources
+# services/sthings-labul/catalog-index.yaml.
+---
+# Micro-VMs run on kata-labul (crossplane-configurations#616). The link picks
+# the template in the generic order form: ?formData={"template":"micro-vm"}.
+# Who may order it is the order service's answer; for everyone else the form
+# drops the template.
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: offering-micro-vm
+  title: Micro-VM
+  description: >-
+    A throwaway workspace with VS Code in the browser, in a VM of its own.
+    Ready within minutes, gone after 48 hours unless you extend it.
+  annotations:
+    backstage.stuttgart-things.com/offering-group: Order
+    backstage.stuttgart-things.com/offering-order: '15'
+    backstage.stuttgart-things.com/offering-icon: tools
+  tags: [micro-vm, self-service]
+  links:
+    - url: portal:/create/templates/default/order-from-catalog?formData=%7B%22template%22%3A%22micro-vm%22%7D
+      title: Order
+    - url: portal:/orders
+      title: My orders
+spec:
+  type: offering
+  owner: group:default/platform-team
