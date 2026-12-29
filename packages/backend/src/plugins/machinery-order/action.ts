@@ -58,6 +58,31 @@ export function refusalError(status: number, message: string): Error {
   return err;
 }
 
+/** The approvals page with the order selected, or undefined without appBaseUrl. */
+export function approvalPageUrl(
+  appBaseUrl: string | undefined,
+  id: string,
+): string | undefined {
+  const base = appBaseUrl?.trim().replace(/\/+$/, '');
+  return base ? `${base}/approvals?order=${encodeURIComponent(id)}` : undefined;
+}
+
+/**
+ * Whether the user of `token` may approve order `id` now, e.g. a platform
+ * engineer their own order (`selfApproval`). The order service decides: its
+ * `approvable` list has the order, or not.
+ */
+async function mayApprove(
+  client: OrderServiceClient,
+  token: string,
+  id: string,
+): Promise<boolean> {
+  const r = await client.call('/api/v1/orders?approvable=true', token);
+  if (r.status !== 200) throw new Error(errorMessage(r));
+  const items: any[] = r.body?.items ?? [];
+  return items.some(o => o?.metadata?.name === id);
+}
+
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /**
@@ -143,6 +168,13 @@ export function createMachineryOrderAction(
             .string()
             .optional()
             .describe('URL of the pull request, once it is open'),
+        approvalUrl: z =>
+          z
+            .string()
+            .optional()
+            .describe(
+              'Approvals page with the order, only when the user may approve it themselves',
+            ),
         expiresAt: z =>
           z
             .string()
@@ -288,6 +320,24 @@ export function createMachineryOrderAction(
       if (url) {
         ctx.output('pullRequestUrl', url);
         ctx.logger.info(`Pull request: ${url}`);
+        // Only a hint: the order is placed, so nothing here fails the task.
+        const approvalUrl = approvalPageUrl(appBaseUrl, id);
+        if (approvalUrl && phase === 'PROpen') {
+          try {
+            if (await mayApprove(client, token, id)) {
+              ctx.output('approvalUrl', approvalUrl);
+              ctx.logger.info(
+                `Order ${id} waits for approval, and you can approve it yourself: ${approvalUrl}`,
+              );
+            }
+          } catch (e) {
+            ctx.logger.warn(
+              `Could not tell whether you may approve order ${id}: ${
+                (e as Error).message
+              }`,
+            );
+          }
+        }
       } else {
         ctx.logger.info(
           `Order ${id} is ${phase}; the pull request follows${see}`,

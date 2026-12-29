@@ -64,7 +64,7 @@ async function render(
       throw toMachineryOrderError(404, { error: 'no usage text' });
     }),
     watchOrder: openWatch(),
-    listOrders: jest.fn(),
+    listOrders: jest.fn(async () => ({ items: [] })),
     watchOrders: jest.fn(),
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
@@ -124,6 +124,97 @@ describe('OrderCards', () => {
     expect(screen.queryByText('How to use')).not.toBeInTheDocument();
     expect(api.getOrder).toHaveBeenCalledWith('ord-1', TOKEN);
     expect(api.getOrderUsage).not.toHaveBeenCalled();
+  });
+
+  describe('approve hint', () => {
+    const hint = /You can approve .* yourself/;
+    const approvable = (...names: string[]) =>
+      jest.fn(async () => ({
+        items: names.map(name => ({ metadata: { name } })),
+      }));
+
+    it('tells a user who may approve the order, with the link', async () => {
+      const { api } = await render({
+        getOrder: jest.fn(async () => order('PROpen')),
+        listOrders: approvable('ord-2', 'ord-1'),
+      });
+      expect(
+        await screen.findByText('You can approve this order yourself.'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Review and approve').closest('a'),
+      ).toHaveAttribute('href', '/approvals?order=ord-1');
+      expect(api.listOrders).toHaveBeenCalledWith(TOKEN, { approvable: true });
+    });
+
+    it.each([
+      ['TeardownPROpen', 'the removal of this order'],
+      ['ChangePROpen', 'the change of this order'],
+    ])('names what waits in %s', async (phase, what) => {
+      await render({
+        getOrder: jest.fn(async () => order(phase)),
+        listOrders: approvable('ord-1'),
+      });
+      expect(
+        await screen.findByText(`You can approve ${what} yourself.`),
+      ).toBeInTheDocument();
+    });
+
+    it('is not there for a user who may not approve, or after an error', async () => {
+      for (const listOrders of [
+        approvable('ord-2'),
+        jest.fn(async () => {
+          throw toMachineryOrderError(503, undefined);
+        }),
+      ]) {
+        const { unmount } = await render({
+          getOrder: jest.fn(async () => order('PROpen')),
+          listOrders,
+        });
+        await screen.findByText('Waiting for approval');
+        await waitFor(() => expect(listOrders).toHaveBeenCalled());
+        expect(screen.queryByText(hint)).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it('is not asked for once the order is decided or needs no approval', async () => {
+      const decided: MachineryOrder = {
+        ...order('PROpen'),
+        spec: {
+          template: 'minio-bucket',
+          decision: { decision: 'Approved', by: 'user:default/jane' } as any,
+        },
+      };
+      for (const o of [decided, order('Building')]) {
+        const { api, unmount } = await render({
+          getOrder: jest.fn(async () => o),
+          listOrders: approvable('ord-1'),
+        });
+        await screen.findByText('Updates live');
+        expect(api.listOrders).not.toHaveBeenCalled();
+        expect(screen.queryByText(hint)).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it('goes away when the order is approved', async () => {
+      await render({
+        getOrder: jest.fn(async () => order('PROpen')),
+        listOrders: approvable('ord-1'),
+        watchOrder: openWatch(o =>
+          setTimeout(
+            () => o.onEvent({ type: 'MODIFIED', order: order('Merged') }),
+            300,
+          ),
+        ),
+      });
+      expect(await screen.findByText(hint)).toBeInTheDocument();
+      expect(
+        await screen.findByText('Approved, rolling out'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    });
   });
 
   it('follows the order through the watch', async () => {

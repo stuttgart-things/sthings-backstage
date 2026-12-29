@@ -950,6 +950,61 @@ describe('machinery-order:create', () => {
     }
   });
 
+  describe('approvalUrl', () => {
+    async function place(approvable: { status: number; body: any }) {
+      const svc = await fakeOrderService({
+        'POST /api/v1/orders': {
+          status: 201,
+          body: order('PROpen', 'https://github.com/x/y/pull/7'),
+        },
+        'GET /api/v1/orders?approvable=true': approvable,
+      });
+      const action = createMachineryOrderAction({
+        client: new OrderServiceClient({ baseUrl: svc.url }),
+        pollIntervalMs: 1,
+        appBaseUrl: 'https://backstage.example/',
+      });
+      const { ctx, outputs, lines } = context(input, { orderToken: TOKEN });
+      try {
+        await action.handler(ctx);
+      } finally {
+        svc.close();
+      }
+      return { outputs, log: lines.join('\n'), seen: svc.seen };
+    }
+
+    it('links to the approval when the user may approve their own order', async () => {
+      const { outputs, log, seen } = await place({
+        status: 200,
+        body: { items: [{ metadata: { name: 'ord-1' } }] },
+      });
+      expect(outputs.approvalUrl).toBe(
+        'https://backstage.example/approvals?order=ord-1',
+      );
+      expect(log).toContain('you can approve it yourself');
+      expect(seen[1]).toMatchObject({ authorization: `Bearer ${TOKEN}` });
+    });
+
+    it('gives no link when the list does not have the order', async () => {
+      const { outputs, log } = await place({
+        status: 200,
+        body: { items: [{ metadata: { name: 'ord-2' } }] },
+      });
+      expect(outputs).not.toHaveProperty('approvalUrl');
+      expect(log).not.toContain('approve it yourself');
+    });
+
+    it('still succeeds when the list cannot be read', async () => {
+      const { outputs, log } = await place({
+        status: 503,
+        body: { error: 'down' },
+      });
+      expect(outputs).not.toHaveProperty('approvalUrl');
+      expect(outputs.pullRequestUrl).toBe('https://github.com/x/y/pull/7');
+      expect(log).toContain('Could not tell whether you may approve');
+    });
+  });
+
   it('sends a lifetime and outputs the expiry (machinery-order-service#30)', async () => {
     const placed: any = order('Ordered');
     placed.spec.lifetime = {

@@ -61,6 +61,9 @@ output:
   links:
     - title: Order status
       url: ${{ steps.order.output.orderPageUrl }}
+    # Only there when the user may approve the order themselves.
+    - title: Approve this order
+      url: ${{ steps.order.output.approvalUrl }}
     - title: Order
       url: ${{ steps.order.output.orderUrl }}
     - title: Pull request
@@ -72,6 +75,7 @@ output:
 | `orderId` | ID of the order |
 | `orderUrl` | `<uiUrl>/ui/orders/<id>`; only with `uiUrl` (`baseUrl` is internal and never shown) |
 | `orderPageUrl` | `<app.baseUrl>/orders/<id>`: the order's status page in Backstage ([Order cards](#order-cards-status-and-how-to-use)) |
+| `approvalUrl` | `<app.baseUrl>/approvals?order=<id>`, only when the user may approve the order themselves (the order service's `approvable` list, asked once the pull request is open) |
 | `phase` | Phase when the action ended (`PROpen` once the PR is open) |
 | `pullRequestUrl` | The PR, once open within `waitSeconds` |
 
@@ -279,6 +283,15 @@ Below: the link to the order in the order service UI (only with `uiUrl`),
 pull request and its state, management cluster, the live message
 (`status.live`), Flux revision, template, and the timeline from
 `status.history`.
+
+**Approve it yourself.** While an order, its change or its teardown waits for
+approval, the card asks for `GET /api/orders/orders?approvable=true`. If the
+order is in it, the card says "You can approve this order yourself" and links
+to `/approvals?order=<id>`. The order service decides: a platform engineer's
+own order is in the list when the approval rule has `selfApproval`. The hint
+goes away with the decision. The action `machinery-order:create` asks the same
+once the pull request is open and then sets its output `approvalUrl`, so the
+order template can show the link right after ordering.
 
 **Dismiss** (#368). A Failed or Cancelled order has a "Dismiss" button. After
 a confirmation the card sends `POST /api/orders/orders/:id/dismiss` with the

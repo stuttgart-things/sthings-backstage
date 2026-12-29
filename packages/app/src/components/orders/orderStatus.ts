@@ -288,6 +288,13 @@ export function summarize(order: MachineryOrder): OrderSummary {
   }
 }
 
+/** Whether an open pull request of the order waits for a decision. */
+export function waitsForApproval(phase: string | undefined): boolean {
+  return (
+    phase === 'PROpen' || phase === 'ChangePROpen' || phase === 'TeardownPROpen'
+  );
+}
+
 /**
  * Phases after which nothing changes any more: the card stops polling.
  * (Deleted after a teardown is final; Failed can still become Dismissed.)

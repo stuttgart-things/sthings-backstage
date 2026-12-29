@@ -14,6 +14,7 @@ import { Fragment, useState } from 'react';
 import {
   InfoCard,
   Link,
+  LinkButton,
   MarkdownContent,
   Progress,
   StructuredMetadataTable,
@@ -45,6 +46,7 @@ import {
 } from '../../scaffolder/machineryOrder/api';
 import { KEEP_LABELS } from '../catalog/keepLabels';
 import { formatSize, SIZES } from '../../scaffolder/vmResize/resize';
+import { isChange, isTeardown } from '../approvals/approvals';
 import { TemplateParameter } from '../../scaffolder/machineryOrder/effectiveSchema';
 import {
   canChange,
@@ -65,7 +67,13 @@ import {
   untilText,
   usageParts,
 } from './orderStatus';
-import { OrderState, UsageState, useOrder, useOrderUsage } from './useOrder';
+import {
+  OrderState,
+  UsageState,
+  useMayApprove,
+  useOrder,
+  useOrderUsage,
+} from './useOrder';
 
 const TONE_COLOR: Record<OrderSummary['tone'], string> = {
   progress: 'textPrimary',
@@ -764,6 +772,50 @@ export function TeardownAction({
 }
 
 /** The status card's body for a loaded order. */
+/** What the user would approve, in the hint of {@link ApproveHint}. */
+function approvalSubject(order: MachineryOrder): string {
+  if (isTeardown(order)) return 'the removal of this order';
+  if (isChange(order)) return 'the change of this order';
+  return 'this order';
+}
+
+/**
+ * Tells a user who may approve the waiting order, change or teardown (their
+ * own included, with `selfApproval`) that they can, with the way there.
+ * Nothing for everyone else.
+ */
+export function ApproveHint({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  if (!useMayApprove(state.token, order)) return null;
+  return (
+    <Box
+      role="status"
+      my={2}
+      p={2}
+      border={1}
+      borderColor="primary.main"
+      borderRadius="borderRadius"
+    >
+      <Typography variant="body1" gutterBottom>
+        <strong>You can approve {approvalSubject(order)} yourself.</strong>{' '}
+        Nothing happens until someone does.
+      </Typography>
+      <LinkButton
+        variant="contained"
+        color="primary"
+        to={`/approvals?order=${encodeURIComponent(order.metadata.name)}`}
+      >
+        Review and approve
+      </LinkButton>
+    </Box>
+  );
+}
+
 function OrderStatusContent({
   order,
   state,
@@ -798,6 +850,7 @@ function OrderStatusContent({
           </>
         )}
       </Typography>
+      <ApproveHint order={order} state={state} />
       {summary.tone === 'error' && (
         <Box my={1}>
           {order.status?.message && (
