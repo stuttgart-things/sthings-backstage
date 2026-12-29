@@ -30,7 +30,7 @@ import {
 import { OrderListQuery } from '../../scaffolder/machineryOrder/api';
 import { clusterOf, shortRef } from '../approvals/approvals';
 import { useOrderList } from '../approvals/useApprovals';
-import { expiresAtOf, phaseTitle, untilText } from './orderStatus';
+import { expiresAtOf, orderTitle, untilText } from './orderStatus';
 
 const UPDATES_TEXT: Record<string, string | undefined> = {
   stream: 'Updates live',
@@ -130,7 +130,7 @@ export function MyOrdersPage() {
                       </TableCell>
                       <TableCell>{o.spec?.template ?? ''}</TableCell>
                       <TableCell>{clusterOf(o)}</TableCell>
-                      <TableCell>{phaseTitle(o.status?.phase)}</TableCell>
+                      <TableCell>{orderTitle(o)}</TableCell>
                       <TableCell title={expires ? time(expires) : undefined}>
                         {expires ? untilText(expires) : '–'}
                       </TableCell>

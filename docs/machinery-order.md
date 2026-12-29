@@ -271,6 +271,7 @@ on (stuttgart-things#5149, Baustein B):
 |---|---|---|
 | Ordered, Placed | Order received | The order service |
 | PROpen | Waiting for approval | The platform team to merge the pull request (or the auto-merge rule), with the PR link |
+| PROpen, approved | Approved, waiting for checks | The checks of the pull request, by name; then the order service merges it. If it cannot: "Approved, but not merged" with the reason, for the platform team |
 | Merged, Applied | Approved, rolling out | Flux on `<management cluster>` |
 | Building, Recovered | Being provisioned | Crossplane and its provider on `<management cluster>` |
 | Ready | Ready | Nobody |

@@ -265,6 +265,14 @@ export interface MachineryOrder {
     [key: string]: unknown;
   };
   status?: {
+    /** Kubernetes conditions, e.g. `Approval` while an approved PR merges. */
+    conditions?: Array<{
+      type: string;
+      /** True, False or Unknown */
+      status: string;
+      reason?: string;
+      message?: string;
+    }>;
     phase?: string;
     /** Why the order is in its phase, e.g. why it failed. */
     message?: string;

@@ -64,7 +64,7 @@ import {
   machineryOrderApiRef,
 } from '../../scaffolder/machineryOrder/api';
 import { KEEP_LABELS } from '../catalog/keepLabels';
-import { phaseTitle } from '../orders/orderStatus';
+import { orderTitle } from '../orders/orderStatus';
 import {
   changeRows,
   changeSummary,
@@ -352,7 +352,7 @@ export function detailRows(
   if (order.spec?.reason) rows.Reason = order.spec.reason;
   const cluster = clusterOf(order);
   if (cluster) rows['Management cluster'] = cluster;
-  if (order.status?.phase) rows.Phase = phaseTitle(order.status.phase);
+  if (order.status?.phase) rows.Phase = orderTitle(order);
   if (order.metadata.creationTimestamp) {
     rows.Ordered = time(order.metadata.creationTimestamp);
   }
