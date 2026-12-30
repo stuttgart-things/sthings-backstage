@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   MockConfigApi,
   renderInTestApp,
@@ -92,12 +92,14 @@ describe('MyOrdersPage (machinery-order-service#117)', () => {
   it("lists the user's orders, linked to their pages, with the expiry", async () => {
     const api = await render({});
     const link = await screen.findByText('ord-1');
+    fireEvent.click(screen.getByLabelText('Show closed'));
     expect(link.closest('a')).toHaveAttribute('href', '/orders/ord-1');
     expect(api.listOrders).toHaveBeenCalledWith(TOKEN, { mine: true });
     expect(screen.getAllByText('machinery-labul')).toHaveLength(2);
     expect(screen.getByText('in 7d')).toBeInTheDocument();
     // a cancelled order no longer expires
-    expect(screen.getByText('–')).toBeInTheDocument();
+    const row = screen.getByText('ord-2').closest('tr')!;
+    expect(within(row).getAllByText('–')).toHaveLength(2); // and has no name
   });
 
   it('shows every order the user may see on request', async () => {
@@ -107,7 +109,47 @@ describe('MyOrdersPage (machinery-order-service#117)', () => {
     await waitFor(() =>
       expect(api.listOrders).toHaveBeenLastCalledWith(TOKEN, {}),
     );
+    fireEvent.click(screen.getByLabelText('Show closed'));
     expect(await screen.findAllByText('mcfly')).toHaveLength(2);
+  });
+
+  it('names the orders, and hides closed ones until asked', async () => {
+    const named = (id: string, name: string, phase: string) => {
+      const o = order(id, { status: { phase } });
+      return { ...o, spec: { ...o.spec, parameters: { name } } };
+    };
+    await render({
+      listOrders: jest.fn(async () => ({
+        items: [
+          named('ord-a', 'pool-1', 'WaitingForCapacity'),
+          named('ord-b', 'pool-2', 'Failed'),
+          named('ord-c', 'pool-3', 'Cancelled'),
+          named('ord-d', 'pool-4', 'Deleted'),
+        ],
+      })),
+    });
+    expect((await screen.findByText('pool-1')).closest('a')).toHaveAttribute(
+      'href',
+      '/orders/ord-a',
+    );
+    expect(screen.getByText('pool-2')).toBeInTheDocument();
+    expect(screen.queryByText('pool-3')).not.toBeInTheDocument();
+    expect(screen.queryByText('pool-4')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Show closed'));
+    expect(await screen.findByText('pool-3')).toBeInTheDocument();
+    expect(screen.getByText('pool-4')).toBeInTheDocument();
+  });
+
+  it('says when only closed orders are left', async () => {
+    await render({
+      listOrders: jest.fn(async () => ({
+        items: [order('ord-2', { status: { phase: 'Cancelled' } })],
+      })),
+    });
+    expect(
+      await screen.findByText(/No active orders\. Closed: 1/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No orders yet/)).not.toBeInTheDocument();
   });
 
   it('says when there are no orders', async () => {

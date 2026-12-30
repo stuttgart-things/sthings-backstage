@@ -413,6 +413,24 @@ export function cancelAsked(order: MachineryOrder): boolean {
   );
 }
 
+/**
+ * Whether the order is over: cancelled, removed or dismissed. A failed one
+ * is not; someone still has to look into it or dismiss it.
+ */
+export function isClosed(order: MachineryOrder): boolean {
+  return summarizePhase(order).tone === 'done';
+}
+
+/**
+ * What the orderer called it: the `name` parameter, else the name of what
+ * was built. Undefined for an order without either.
+ */
+export function orderName(order: MachineryOrder): string | undefined {
+  const name = currentParameters(order).name;
+  if (typeof name === 'string' && name.trim()) return name.trim();
+  return order.status?.xrRef?.name || undefined;
+}
+
 /** Whether an open pull request of the order waits for a decision. */
 export function waitsForApproval(phase: string | undefined): boolean {
   return (
