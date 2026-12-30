@@ -1,3 +1,10 @@
+# [1.71.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.70.0...v1.71.0) (2026-12-30)
+
+
+### Features
+
+* **orders:** the result of an order is a callout that asks for the approval ([#394](https://github.com/stuttgart-things/sthings-backstage/issues/394)) ([b548606](https://github.com/stuttgart-things/sthings-backstage/commit/b548606c6086986925bee647c08ca8a91cd39615))
+
 # [1.70.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.69.0...v1.70.0) (2026-12-30)
 
 
