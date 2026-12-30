@@ -14,7 +14,12 @@ import {
   WatchOrderOptions,
 } from './machineryOrder/api';
 import { toMachineryOrderError } from './machineryOrder/errors';
-import { calloutOf, orderIdOfOutput, OrderOutputs } from './OrderOutputs';
+import {
+  calloutOf,
+  orderIdOfOutput,
+  OrderOutputs,
+  waitingText,
+} from './OrderOutputs';
 
 const BASE = 'https://backstage.example';
 const PR = 'https://github.com/o/r/pull/7';
@@ -166,6 +171,29 @@ describe('orderIdOfOutput', () => {
     expect(of(`${BASE}/orders`)).toBeUndefined();
     expect(of(undefined)).toBeUndefined();
     expect(orderIdOfOutput(undefined)).toBeUndefined();
+  });
+});
+
+describe('waitingText', () => {
+  it.each([
+    [
+      'Pull request checks (waiting for: lint): the service merges it',
+      'Waiting on pull request checks (waiting for: lint) — the service merges it.',
+    ],
+    [
+      'Flux on mc-a: it applies the order',
+      'Waiting on Flux on mc-a — it applies the order.',
+    ],
+    [
+      'The platform team to approve it',
+      'Waiting on the platform team to approve it.',
+    ],
+  ])('%s', (text, want) => expect(waitingText(text)).toBe(want));
+
+  it('reads well for an approved order', () => {
+    expect(calloutOf(approved(), false).text).toBe(
+      'Waiting on pull request checks — the order service merges it once they pass.',
+    );
   });
 });
 

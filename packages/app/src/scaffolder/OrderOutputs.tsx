@@ -79,6 +79,17 @@ const APPROVE_TEXT: Record<string, string> = {
   TeardownPROpen: 'Nothing is removed until you approve it.',
 };
 
+/**
+ * "Flux on mc-a: it applies the order" as a sentence: "Waiting on Flux on
+ * mc-a — it applies the order." A colon in brackets stays.
+ */
+export function waitingText(text: string): string {
+  const sentence = text
+    .replace(/^(The|Pull) /, m => m.toLowerCase())
+    .replace(/^([^:(]*(?:\([^)]*\))?): /, '$1 — ');
+  return `Waiting on ${sentence}.`;
+}
+
 /** What the callout says about the order. */
 export function calloutOf(order: MachineryOrder, mayApprove: boolean): Callout {
   const { phase, title, tone, waitingOn, nextStep } = summarize(order);
@@ -100,24 +111,24 @@ export function calloutOf(order: MachineryOrder, mayApprove: boolean): Callout {
             APPROVE_TEXT[phase] ?? 'Nothing is built until you approve it.',
             badges,
           )
-        : make('neutral', title, `Waiting on: ${waitingOn.text}.`, badges);
+        : make('neutral', title, waitingText(waitingOn.text), badges);
     }
     const stuck = waitingOn.who === 'platform';
     return make(
       stuck ? 'error' : 'progress',
       title,
-      `Waiting on: ${waitingOn.text}.`,
+      waitingText(waitingOn.text),
       ['PR open', decision],
     );
   }
   if (tone === 'ok') {
-    return make('ok', title, 'How to use it is on the order page.');
+    return make('ok', title, 'Usage instructions are on the order page.');
   }
   if (tone === 'error') {
     return make('error', title, nextStep ?? waitingOn.text);
   }
   if (tone === 'done') return make('neutral', title, 'The order is closed.');
-  return make('progress', title, `Waiting on: ${waitingOn.text}.`);
+  return make('progress', title, waitingText(waitingOn.text));
 }
 
 /** Accent bar, border, background and button, light and dark. */
