@@ -172,7 +172,7 @@ function decided(
     title: title('Approved, waiting for checks'),
     waitingOn: {
       who: 'service',
-      text: `The checks of the pull request${checks}: the order service merges it once they pass`,
+      text: `Pull request checks${checks}: the order service merges it once they pass`,
     },
   };
 }
