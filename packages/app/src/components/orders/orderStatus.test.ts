@@ -24,6 +24,8 @@ import {
   localTimes,
   untilText,
   usageParts,
+  liveText,
+  pullRequestLinks,
 } from './orderStatus';
 
 function order(
@@ -484,4 +486,44 @@ describe('changes of an order (machinery-order-service#67)', () => {
       ),
     ).toBe('cpu: 2 → 4, disk: (default) → 50, size: small → large');
   });
+});
+
+describe('liveText', () => {
+  it.each([
+    [true, 'Ready', 'Ready'],
+    [true, 'ready.', 'Ready'],
+    [true, 'Ready: 3 of 3 up', 'Ready: 3 of 3 up'],
+    [true, 'key issued', 'Ready: key issued'],
+    [false, 'Not ready', 'Not ready'],
+    [false, 'Ready', 'Not ready: Ready'],
+    [undefined, 'Creating', 'Not ready: Creating'],
+  ])('%s, %s', (ready, message, want) =>
+    expect(liveText(ready, message)).toBe(want),
+  );
+});
+
+describe('pullRequestLinks', () => {
+  const url = 'https://github.com/o/r/pull/5982';
+
+  it('shortens pull request URLs and keeps the text around them', () => {
+    expect(
+      pullRequestLinks(`open pull request ${url}; a human merges ${url}.`),
+    ).toEqual([
+      { text: 'open pull request ' },
+      { text: '#5982', url },
+      { text: '; a human merges ' },
+      { text: '#5982', url },
+      { text: '.' },
+    ]);
+  });
+
+  it.each([
+    'no URL, pull request #7 opened',
+    'see https://vault.example.com/ui and https://github.com/o/r/issues/1',
+    `${url}/files`,
+    `${url}#issuecomment-1`,
+    `${url}.patch`,
+  ])('leaves %s as it is', text =>
+    expect(pullRequestLinks(text)).toEqual([{ text }]),
+  );
 });

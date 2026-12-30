@@ -238,6 +238,58 @@ describe('OrderCards', () => {
     expect(screen.getByText('Not ready: Creating')).toBeInTheDocument();
   });
 
+  it('says "Ready" without repeating it, and names nobody to wait on (#396)', async () => {
+    await render({
+      getOrder: jest.fn(async () =>
+        order('Ready', { live: { ready: true, statusMessage: 'Ready' } }),
+      ),
+    });
+    await screen.findByText('Order status');
+    expect(
+      await screen.findByText('Ready', { selector: '.MuiChip-label' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Live').closest('tr')).toHaveTextContent(
+      /^LiveReady$/,
+    );
+    expect(screen.queryByText(/Waiting on/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nobody/)).not.toBeInTheDocument();
+  });
+
+  it('puts the actions in one row (#396)', async () => {
+    const ready = order('Ready');
+    ready.spec = {
+      ...ready.spec,
+      lifetime: { requested: '24h0m0s', expiresAt: '2099-01-01T00:00:00Z' },
+    };
+    await render({ getOrder: jest.fn(async () => ready) });
+    const change = await screen.findByRole('button', { name: 'Change' });
+    expect(
+      Array.from(change.parentElement!.children).map(c => c.textContent),
+    ).toEqual(['Change', 'Extend', 'Tear down']);
+  });
+
+  it('links pull requests in the timeline by number (#396)', async () => {
+    const url = 'https://github.com/o/r/pull/5982';
+    await render({
+      getOrder: jest.fn(async () =>
+        order('Ready', {
+          history: [
+            {
+              phase: 'PROpen',
+              time: '2026-12-01T10:01:00Z',
+              message: `open pull request ${url}; a human merges`,
+            },
+          ],
+        }),
+      ),
+    });
+    const link = (await screen.findByText('#5982')).closest('a');
+    expect(link).toHaveAttribute('href', url);
+    expect(link!.closest('li')).toHaveTextContent(
+      /open pull request #5982.*; a human merges$/,
+    );
+  });
+
   it('polls when the watch cannot be opened', async () => {
     await render({
       getOrder: jest.fn(async () => order('Applied')),
