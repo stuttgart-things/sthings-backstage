@@ -1,3 +1,10 @@
+# [1.75.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.74.0...v1.75.0) (2026-12-30)
+
+
+### Features
+
+* **orders:** name the orders in the list, hide closed ones until asked ([#400](https://github.com/stuttgart-things/sthings-backstage/issues/400)) ([2d7775a](https://github.com/stuttgart-things/sthings-backstage/commit/2d7775a5114561f55d2cc79ac76f30ce0ef512b7))
+
 # [1.74.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.73.0...v1.74.0) (2026-12-30)
 
 
