@@ -4,10 +4,13 @@
  * (machinery-order-service#117: there was no way to an order but a direct
  * link). The order service decides what is in the list; it is read with
  * the user's own ZITADEL token and kept live like `/approvals`.
+ * `/orders?template=<name>` shows only the orders of one template, e.g. from
+ * an offering card.
  *
  * @packageDocumentation
  */
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Content,
   Header,
@@ -18,6 +21,7 @@ import {
 } from '@backstage/core-components';
 import {
   Button,
+  Chip,
   FormControlLabel,
   Switch,
   Table,
@@ -27,6 +31,7 @@ import {
   TableRow,
   Typography,
 } from '@material-ui/core';
+import CancelIcon from '@material-ui/icons/Cancel';
 import { OrderListQuery } from '../../scaffolder/machineryOrder/api';
 import { clusterOf, shortRef } from '../approvals/approvals';
 import { useOrderList } from '../approvals/useApprovals';
@@ -48,7 +53,17 @@ function time(value: string | undefined): string {
 
 export function MyOrdersPage() {
   const [all, setAll] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const template = params.get('template') ?? '';
   const state = useOrderList(all ? ALL : MINE);
+  const items = template
+    ? state.items.filter(o => o.spec?.template === template)
+    : state.items;
+  const clearTemplate = () => {
+    const next = new URLSearchParams(params);
+    next.delete('template');
+    setParams(next, { replace: true });
+  };
   return (
     <Page themeId="tool">
       <Header
@@ -72,6 +87,19 @@ export function MyOrdersPage() {
             />
           }
         >
+          {template && (
+            <Chip
+              size="small"
+              label={`Template: ${template}`}
+              onDelete={clearTemplate}
+              deleteIcon={
+                <CancelIcon
+                  role="button"
+                  aria-label="Show orders of every template"
+                />
+              }
+            />
+          )}
           {state.status === 'loading' && <Progress />}
           {state.status === 'notConfigured' && (
             <Typography variant="body2">
@@ -98,12 +126,14 @@ export function MyOrdersPage() {
               {state.error?.message ?? 'The orders could not be read.'}
             </Typography>
           )}
-          {state.status === 'loaded' && !state.items.length && (
+          {state.status === 'loaded' && !items.length && (
             <Typography variant="body2">
-              No orders yet. Order something under Offerings or Create.
+              {template
+                ? `No orders of ${template} yet.`
+                : 'No orders yet. Order something under Offerings or Create.'}
             </Typography>
           )}
-          {state.status === 'loaded' && state.items.length > 0 && (
+          {state.status === 'loaded' && items.length > 0 && (
             <Table size="small" aria-label="Orders">
               <TableHead>
                 <TableRow>
@@ -117,7 +147,7 @@ export function MyOrdersPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {state.items.map(o => {
+                {items.map(o => {
                   const expires = expiresAtOf(o);
                   return (
                     <TableRow key={o.metadata.name}>

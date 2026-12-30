@@ -73,5 +73,8 @@ Micro-VM offering picks its template in "Order from catalog" that way:
 `?formData=%7B%22template%22%3A%22micro-vm%22%7D` is `{"template":"micro-vm"}`.
 A template the user may not order is dropped by the form.
 
+`portal:/orders?template=<name>` opens My orders with only the orders of that
+template.
+
 The Links card on the offering's own catalog page shows `portal:` links as
 they are; use the buttons on `/offerings`.
