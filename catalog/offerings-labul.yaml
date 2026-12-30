@@ -28,3 +28,28 @@ metadata:
 spec:
   type: offering
   owner: group:default/platform-team
+---
+# A key for the LLM gateway (stuttgart-things#5935), template picked as above.
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: offering-llm-key
+  title: LLM key
+  description: >-
+    Your own key for the lab's language models, with a monthly budget, for one
+    app or one sandbox. Requests leave the lab, so no confidential data.
+  annotations:
+    backstage.stuttgart-things.com/offering-group: Order
+    backstage.stuttgart-things.com/offering-order: '17'
+    backstage.stuttgart-things.com/offering-icon: claim
+  tags: [llm, self-service]
+  links:
+    - url: portal:/create/templates/default/order-from-catalog?formData=%7B%22template%22%3A%22llm-key%22%7D
+      title: Order
+    - url: portal:/orders?template=llm-key
+      title: My orders
+    - url: portal:/docs/default/component/llm-gateway-docs/
+      title: Docs
+spec:
+  type: offering
+  owner: group:default/platform-team
