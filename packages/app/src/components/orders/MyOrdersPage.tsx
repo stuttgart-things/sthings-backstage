@@ -5,7 +5,8 @@
  * link). The order service decides what is in the list; it is read with
  * the user's own ZITADEL token and kept live like `/approvals`.
  * `/orders?template=<name>` shows only the orders of one template, e.g. from
- * an offering card.
+ * an offering card. Closed orders (cancelled, removed) are hidden until
+ * "Show closed"; failed ones always show.
  *
  * @packageDocumentation
  */
@@ -35,7 +36,13 @@ import CancelIcon from '@material-ui/icons/Cancel';
 import { OrderListQuery } from '../../scaffolder/machineryOrder/api';
 import { clusterOf, shortRef } from '../approvals/approvals';
 import { useOrderList } from '../approvals/useApprovals';
-import { expiresAtOf, orderTitle, untilText } from './orderStatus';
+import {
+  expiresAtOf,
+  isClosed,
+  orderName,
+  orderTitle,
+  untilText,
+} from './orderStatus';
 
 const UPDATES_TEXT: Record<string, string | undefined> = {
   stream: 'Updates live',
@@ -53,12 +60,15 @@ function time(value: string | undefined): string {
 
 export function MyOrdersPage() {
   const [all, setAll] = useState(false);
+  const [closed, setClosed] = useState(false);
   const [params, setParams] = useSearchParams();
   const template = params.get('template') ?? '';
   const state = useOrderList(all ? ALL : MINE);
-  const items = template
+  const matching = template
     ? state.items.filter(o => o.spec?.template === template)
     : state.items;
+  const closedCount = matching.filter(isClosed).length;
+  const items = closed ? matching : matching.filter(o => !isClosed(o));
   const clearTemplate = () => {
     const next = new URLSearchParams(params);
     next.delete('template');
@@ -75,16 +85,28 @@ export function MyOrdersPage() {
           title={all ? 'Every order you may see' : 'Orders you placed or own'}
           subheader={UPDATES_TEXT[state.updates]}
           action={
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={all}
-                  onChange={e => setAll(e.target.checked)}
-                  color="primary"
-                />
-              }
-              label="All I may see"
-            />
+            <>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={closed}
+                    onChange={e => setClosed(e.target.checked)}
+                    color="primary"
+                  />
+                }
+                label="Show closed"
+              />
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={all}
+                    onChange={e => setAll(e.target.checked)}
+                    color="primary"
+                  />
+                }
+                label="All I may see"
+              />
+            </>
           }
         >
           {template && (
@@ -126,7 +148,12 @@ export function MyOrdersPage() {
               {state.error?.message ?? 'The orders could not be read.'}
             </Typography>
           )}
-          {state.status === 'loaded' && !items.length && (
+          {state.status === 'loaded' && !items.length && closedCount > 0 && (
+            <Typography variant="body2">
+              {`No active orders${template ? ` of ${template}` : ''}. Closed: ${closedCount}, see "Show closed".`}
+            </Typography>
+          )}
+          {state.status === 'loaded' && !matching.length && (
             <Typography variant="body2">
               {template
                 ? `No orders of ${template} yet.`
@@ -137,6 +164,7 @@ export function MyOrdersPage() {
             <Table size="small" aria-label="Orders">
               <TableHead>
                 <TableRow>
+                  <TableCell>Name</TableCell>
                   <TableCell>Order</TableCell>
                   <TableCell>Template</TableCell>
                   <TableCell>Cluster</TableCell>
@@ -149,14 +177,15 @@ export function MyOrdersPage() {
               <TableBody>
                 {items.map(o => {
                   const expires = expiresAtOf(o);
+                  const page = `/orders/${encodeURIComponent(o.metadata.name)}`;
+                  const name = orderName(o);
                   return (
                     <TableRow key={o.metadata.name}>
                       <TableCell>
-                        <Link
-                          to={`/orders/${encodeURIComponent(o.metadata.name)}`}
-                        >
-                          {o.metadata.name}
-                        </Link>
+                        {name ? <Link to={page}>{name}</Link> : '–'}
+                      </TableCell>
+                      <TableCell>
+                        <Link to={page}>{o.metadata.name}</Link>
                       </TableCell>
                       <TableCell>{o.spec?.template ?? ''}</TableCell>
                       <TableCell>{clusterOf(o)}</TableCell>

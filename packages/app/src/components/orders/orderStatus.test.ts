@@ -15,7 +15,9 @@ import {
   expiresAtOf,
   EXPIRY_REQUESTER,
   hasOrderId,
+  isClosed,
   isSettled,
+  orderName,
   orderTitle,
   orderIdOf,
   historyTitle,
@@ -611,4 +613,32 @@ describe('pullRequestLinks', () => {
   ])('leaves %s as it is', text =>
     expect(pullRequestLinks(text)).toEqual([{ text }]),
   );
+});
+
+describe('orderName', () => {
+  it('is the name parameter, else what was built', () => {
+    const xrRef = { name: 'demo-vm' };
+    expect(
+      orderName(
+        order('Ready', {
+          spec: { parameters: { name: 'demo' } },
+          status: { xrRef },
+        }),
+      ),
+    ).toBe('demo');
+    expect(orderName(order('Ready', { status: { xrRef } }))).toBe('demo-vm');
+    expect(orderName(order('Ordered'))).toBeUndefined();
+  });
+});
+
+describe('isClosed', () => {
+  it.each([
+    ['Cancelled', true],
+    ['Deleted', true],
+    ['Dismissed', true],
+    ['Failed', false],
+    ['WaitingForCapacity', false],
+    ['TeardownPROpen', false],
+    [undefined, false],
+  ])('%s: %s', (phase, want) => expect(isClosed(order(phase))).toBe(want));
 });
