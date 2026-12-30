@@ -1,3 +1,10 @@
+# [1.73.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.72.0...v1.73.0) (2026-12-30)
+
+
+### Features
+
+* **orders:** clean up the order page: tables, copy buttons, status ([#396](https://github.com/stuttgart-things/sthings-backstage/issues/396)) ([#397](https://github.com/stuttgart-things/sthings-backstage/issues/397)) ([9b01609](https://github.com/stuttgart-things/sthings-backstage/commit/9b01609dc8d8947ef154aeb89d24f73be64caa05))
+
 # [1.72.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.71.0...v1.72.0) (2026-12-30)
 
 
