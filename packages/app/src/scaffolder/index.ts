@@ -75,6 +75,9 @@ export const MachineryOrderParametersFieldExtension = scaffolderPlugin.provide(
 // Review step that shows an order's effective values, defaults included (#316)
 export { OrderReviewStep } from './machineryOrder/OrderReviewStep';
 
+// The result of an order: a callout with what to do next
+export { OrderOutputs } from './OrderOutputs';
+
 // Custom template card (clickable body + prominent CTA)
 export { TemplateCard } from './TemplateCard';
 

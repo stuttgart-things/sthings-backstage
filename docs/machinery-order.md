@@ -294,6 +294,15 @@ goes away with the decision. The action `machinery-order:create` asks the same
 once the pull request is open and then sets its output `approvalUrl`, so the
 order template can show the link right after ordering.
 
+**Right after ordering.** The result of the scaffolder task is a callout
+(`packages/app/src/scaffolder/OrderOutputs.tsx`) instead of Backstage's links
+and text: amber with a "Review and approve" button when the user may approve
+the order, then blue, green or red with the order's state, which it follows
+live. It shows for every task with a link to `/orders/<id>`, and replaces the
+text titled "Order"; other texts and other tasks stay as Backstage shows them.
+Without access to the order the usual result shows. It uses the scaffolder's
+`EXPERIMENTAL_TemplateOutputsComponent`, so check it after a Backstage update.
+
 **Dismiss** (#368). A Failed or Cancelled order has a "Dismiss" button. After
 a confirmation the card sends `POST /api/orders/orders/:id/dismiss` with the
 `resourceVersion` it shows; the order service checks that nothing of the

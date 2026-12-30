@@ -33,6 +33,7 @@ import {
   MachineryOrderParametersFieldExtension,
   MachineryOrderTemplatePickerFieldExtension,
   OrderOwnerPickerFieldExtension,
+  OrderOutputs,
   OrderReviewStep,
   TemplateCard,
   templateGroups,
@@ -168,6 +169,7 @@ const routes = (
           components={{
             TemplateCardComponent: TemplateCard,
             ReviewStepComponent: OrderReviewStep,
+            EXPERIMENTAL_TemplateOutputsComponent: OrderOutputs,
           }}
           groups={templateGroups}
         />
