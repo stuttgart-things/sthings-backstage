@@ -431,6 +431,23 @@ export function orderName(order: MachineryOrder): string | undefined {
   return order.status?.xrRef?.name || undefined;
 }
 
+/**
+ * Who the order is for: `Team <name>` for a group, else the user. The
+ * `owner` parameter, else the owner of what was built, else the orderer (as
+ * the service decides who sees it).
+ */
+export function orderedFor(order: MachineryOrder): string {
+  const param = currentParameters(order).owner;
+  const owner =
+    (typeof param === 'string' && param.trim()) ||
+    order.status?.owner ||
+    order.spec?.requestedBy ||
+    '';
+  const m = /^(group|user):(?:[^/]+\/)?(.+)$/i.exec(owner);
+  if (!m) return owner;
+  return m[1].toLowerCase() === 'group' ? `Team ${m[2]}` : m[2];
+}
+
 /** Whether an open pull request of the order waits for a decision. */
 export function waitsForApproval(phase: string | undefined): boolean {
   return (

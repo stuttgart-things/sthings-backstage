@@ -17,6 +17,7 @@ import {
   hasOrderId,
   isClosed,
   isSettled,
+  orderedFor,
   orderName,
   orderTitle,
   orderIdOf,
@@ -641,4 +642,25 @@ describe('isClosed', () => {
     ['TeardownPROpen', false],
     [undefined, false],
   ])('%s: %s', (phase, want) => expect(isClosed(order(phase))).toBe(want));
+});
+
+describe('orderedFor', () => {
+  it.each([
+    ['group:default/team-a', undefined, 'Team team-a'],
+    ['user:default/doc', undefined, 'doc'],
+    ['', 'group:default/team-b', 'Team team-b'],
+    [undefined, undefined, 'marty'],
+  ])('%s, %s: %s', (param, built, want) =>
+    expect(
+      orderedFor(
+        order('Ready', {
+          spec: {
+            requestedBy: 'user:default/marty',
+            parameters: { owner: param },
+          },
+          status: { owner: built },
+        }),
+      ),
+    ).toBe(want),
+  );
 });

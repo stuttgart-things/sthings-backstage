@@ -98,8 +98,13 @@ export interface MachineryOrderList {
 export interface OrderListQuery {
   /** Only orders the user may approve now. */
   approvable?: boolean;
-  /** Only the user's own orders. */
+  /** Only the orders the user placed. */
   mine?: boolean;
+  /**
+   * Only the orders owned by one of the user's groups, whoever placed them
+   * (order service after v0.43.0; an older one ignores it).
+   */
+  team?: boolean;
 }
 
 /** Body of an approve. */
@@ -341,6 +346,8 @@ export interface MachineryOrder {
     };
     /** The change attempt in effect (absent = as ordered). */
     revision?: number;
+    /** Owner of what was built, a Backstage ref. */
+    owner?: string;
     /** The XR the order built. */
     xrRef?: {
       apiVersion?: string;
@@ -569,6 +576,7 @@ export class MachineryOrderClient implements MachineryOrderApi {
     const q = new URLSearchParams();
     if (query.approvable) q.set('approvable', 'true');
     if (query.mine) q.set('mine', 'true');
+    if (query.team) q.set('team', 'true');
     const s = q.toString();
     return this.get(`/orders${s ? `?${s}` : ''}`, token);
   }
