@@ -534,6 +534,42 @@ export function localTimes(
   });
 }
 
+/** A pull request URL and nothing longer (`/files`, `#comment`, `.patch`). */
+const PULL_REQUEST_URL =
+  /(https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/(\d+))(?![\w/?#-]|\.\w)/;
+
+/**
+ * A message in pieces: plain text, and its pull request URLs with the short
+ * label (`#5982`) to link them by. Other URLs stay in the text.
+ */
+export function pullRequestLinks(
+  text: string,
+): Array<{ text: string; url?: string }> {
+  // split() with two groups: text, URL, number, text, …
+  const pieces = text.split(PULL_REQUEST_URL);
+  const out: Array<{ text: string; url?: string }> = [];
+  for (let i = 0; i < pieces.length; i += 3) {
+    if (pieces[i]) out.push({ text: pieces[i] });
+    if (pieces[i + 1]) {
+      out.push({ text: `#${pieces[i + 2]}`, url: pieces[i + 1] });
+    }
+  }
+  return out;
+}
+
+/**
+ * The live state with its message: "Not ready: Creating". A message that
+ * only repeats the state ("Ready"), or starts with it, is not said twice.
+ */
+export function liveText(ready: boolean | undefined, message: string): string {
+  const state = ready ? 'Ready' : 'Not ready';
+  const m = message.trim();
+  const lower = m.toLowerCase();
+  if (lower.replace(/\.$/, '') === state.toLowerCase()) return state;
+  if (lower.startsWith(`${state.toLowerCase()}:`)) return m;
+  return `${state}: ${m}`;
+}
+
 /** Who asks for the teardown of an expired order. */
 export const EXPIRY_REQUESTER = 'service:machinery-order-service';
 

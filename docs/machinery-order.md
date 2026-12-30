@@ -303,16 +303,18 @@ on (stuttgart-things#5149, Baustein B):
 | PROpen, approved | Approved, waiting for checks | The checks of the pull request, by name; then the order service merges it. If it cannot: "Approved, but not merged" with the reason, for the platform team |
 | Merged, Applied | Approved, rolling out | Flux on `<management cluster>` |
 | Building, Recovered | Being provisioned | Crossplane and its provider on `<management cluster>` |
-| Ready | Ready | Nobody |
+| Ready | Ready, with a green badge | Nobody, so the line is left out |
 | Failed | Failed, with the order's message and the next step (contact the platform team, dismiss) | The platform team |
 | TeardownPROpen | Removal waiting for approval | The platform team, with the teardown PR |
 | TearingDown | Being removed | Flux and Crossplane |
-| Cancelled, Deleted, Dismissed | Cancelled, Removed, Closed | Nobody |
+| Cancelled, Deleted, Dismissed | Cancelled, Removed, Closed | Nobody, so the line is left out |
 
 Below: the link to the order in the order service UI (only with `uiUrl`),
 pull request and its state, management cluster, the live message
-(`status.live`), Flux revision, template, and the timeline from
-`status.history`.
+(`status.live`; a message that only repeats the state is shown once), Flux
+revision, template, the buttons in one row ("Change", "Extend", "Tear down",
+"Cancel order", "Dismiss", each only when it applies), and the timeline from
+`status.history`. Pull request URLs in its messages are short links (`#5982`).
 
 **Approve it yourself.** While an order, its change or its teardown waits for
 approval, the card asks for `GET /api/orders/orders?approvable=true`. If the
@@ -359,8 +361,11 @@ under `/approvals` or merges it. Same as `claims orders teardown`, without its
 claims CLI and the orders UI. Shown only while the order is Ready and has a
 text; read again when the service renders it anew. The parts are shown with
 their titles; platform parts reach only platform callers (the order service
-drops them for everyone else). Markdown as CommonMark without raw HTML: HTML
-in the text is shown as text.
+drops them for everyone else). Markdown as GFM (tables) without raw HTML: HTML
+in the text is shown as text. `UsageMarkdown.tsx` renders it with
+`react-markdown` directly, because `MarkdownContent` of core-components renders
+raw HTML for GFM. A table with an empty header row shows without one. Every code
+block has a copy button; long lines scroll.
 
 **Visibility.** Every read carries the user's own token, so the order
 service decides: a 403 or 404 hides the cards on an entity page and says "no

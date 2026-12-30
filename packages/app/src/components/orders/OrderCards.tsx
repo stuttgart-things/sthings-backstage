@@ -15,7 +15,6 @@ import {
   InfoCard,
   Link,
   LinkButton,
-  MarkdownContent,
   Progress,
   StructuredMetadataTable,
 } from '@backstage/core-components';
@@ -29,13 +28,12 @@ import {
   DialogContentText,
   DialogTitle,
   Grid,
-  List,
-  ListItem,
-  ListItemText,
   MenuItem,
   TextField,
   Typography,
 } from '@material-ui/core';
+import { alpha, darken, makeStyles } from '@material-ui/core/styles';
+import { BackstageTheme } from '@backstage/theme';
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
 import { useEntity } from '@backstage/plugin-catalog-react';
 import {
@@ -60,10 +58,12 @@ import {
   expiresAtOf,
   isPlatformPart,
   lifetimePaused,
+  liveText,
   localTimes,
   orderIdOf,
   OrderSummary,
   historyTitle,
+  pullRequestLinks,
   showUsage,
   summarize,
   teardownAsked,
@@ -77,6 +77,7 @@ import {
   useOrder,
   useOrderUsage,
 } from './useOrder';
+import { UsageMarkdown } from './UsageMarkdown';
 
 const TONE_COLOR: Record<OrderSummary['tone'], string> = {
   progress: 'textPrimary',
@@ -84,6 +85,62 @@ const TONE_COLOR: Record<OrderSummary['tone'], string> = {
   error: 'error',
   done: 'textSecondary',
 };
+
+const useStyles = makeStyles<BackstageTheme>(theme => {
+  const ok = theme.palette.status.ok;
+  const danger = theme.palette.error.main;
+  return {
+    chipOk: {
+      color: theme.palette.type === 'dark' ? ok : darken(ok, 0.4),
+      backgroundColor: alpha(ok, 0.14),
+      border: `1px solid ${alpha(ok, 0.5)}`,
+    },
+    // The buttons in one row; what an action has to say goes below it.
+    actions: {
+      display: 'flex',
+      flexWrap: 'wrap',
+      gap: theme.spacing(1),
+      marginTop: theme.spacing(1),
+    },
+    note: { order: 1, flexBasis: '100%' },
+    danger: {
+      color: danger,
+      borderColor: alpha(danger, 0.5),
+      '&:hover': {
+        borderColor: danger,
+        backgroundColor: alpha(danger, theme.palette.action.hoverOpacity),
+      },
+    },
+    timeline: { listStyle: 'none', margin: theme.spacing(1, 0), padding: 0 },
+    event: {
+      position: 'relative',
+      paddingLeft: theme.spacing(2.5),
+      paddingBottom: theme.spacing(1),
+      overflowWrap: 'anywhere',
+      // The dot, and the line down to the next one.
+      '&::before': {
+        content: '""',
+        position: 'absolute',
+        left: 0,
+        top: 6,
+        width: 9,
+        height: 9,
+        borderRadius: '50%',
+        backgroundColor: theme.palette.text.secondary,
+      },
+      '&:not(:last-child)::after': {
+        content: '""',
+        position: 'absolute',
+        left: 4,
+        top: 15,
+        bottom: -6,
+        width: 1,
+        backgroundColor: theme.palette.divider,
+      },
+      '&:last-child::before': { backgroundColor: theme.palette.primary.main },
+    },
+  };
+});
 
 function time(value: string | undefined): string {
   if (!value) return '';
@@ -134,7 +191,7 @@ export function statusRows(
   }
   const live = order.status?.live;
   if (live?.statusMessage) {
-    rows.Live = `${live.ready ? 'Ready' : 'Not ready'}: ${live.statusMessage}`;
+    rows.Live = liveText(live.ready, live.statusMessage);
   }
   const flux = order.status?.flux?.lastAppliedRevision;
   if (flux) rows['Flux revision'] = flux;
@@ -284,6 +341,7 @@ export function ChangeAction({
   state: OrderState;
 }) {
   const api = useApi(machineryOrderApiRef);
+  const classes = useStyles();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [params, setParams] = useState<TemplateParameter[] | undefined>();
@@ -362,7 +420,7 @@ export function ChangeAction({
   };
 
   return (
-    <Box mt={1}>
+    <>
       {allowed && (
         <Button variant="outlined" onClick={start} disabled={busy}>
           Change
@@ -373,7 +431,7 @@ export function ChangeAction({
           variant="body2"
           color="error"
           role="alert"
-          style={{ marginTop: 8 }}
+          className={classes.note}
         >
           {problem}
         </Typography>
@@ -383,7 +441,7 @@ export function ChangeAction({
           variant="body2"
           color="primary"
           role="status"
-          style={{ marginTop: 8 }}
+          className={classes.note}
         >
           {done}
         </Typography>
@@ -484,11 +542,29 @@ export function ChangeAction({
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
+  );
+}
+
+/** A message of the service, its pull requests as short links (#5982). */
+function Message({ text }: { text: string }) {
+  return (
+    <>
+      {pullRequestLinks(text).map((p, i) =>
+        p.url ? (
+          <Link key={i} to={p.url}>
+            {p.text}
+          </Link>
+        ) : (
+          <Fragment key={i}>{p.text}</Fragment>
+        ),
+      )}
+    </>
   );
 }
 
 function Timeline({ order }: { order: MachineryOrder }) {
+  const classes = useStyles();
   const history = order.status?.history ?? [];
   if (!history.length) return null;
   return (
@@ -496,16 +572,20 @@ function Timeline({ order }: { order: MachineryOrder }) {
       <Typography variant="subtitle2" style={{ marginTop: 16 }}>
         Timeline
       </Typography>
-      <List dense disablePadding aria-label="Timeline">
+      <ul className={classes.timeline} aria-label="Timeline">
         {history.map((h, i) => (
-          <ListItem key={`${h.phase}-${h.time}-${i}`} disableGutters>
-            <ListItemText
-              primary={`${time(h.time)} · ${historyTitle(h)}`}
-              secondary={h.message ? localTimes(h.message) : h.message}
-            />
-          </ListItem>
+          <li key={`${h.phase}-${h.time}-${i}`} className={classes.event}>
+            <Typography variant="body2">
+              {`${time(h.time)} · ${historyTitle(h)}`}
+            </Typography>
+            {h.message && (
+              <Typography variant="body2" color="textSecondary">
+                <Message text={localTimes(h.message)} />
+              </Typography>
+            )}
+          </li>
         ))}
-      </List>
+      </ul>
     </>
   );
 }
@@ -534,18 +614,14 @@ export function CancelAction({
   state: OrderState;
 }) {
   const api = useApi(machineryOrderApiRef);
+  const classes = useStyles();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const id = order.metadata.name;
   if (cancelAsked(order)) {
     return (
-      <Typography
-        variant="body2"
-        color="primary"
-        role="status"
-        style={{ marginTop: 8 }}
-      >
+      <Typography variant="body2" role="status" className={classes.note}>
         Cancel requested; the order service ends the order.
       </Typography>
     );
@@ -570,8 +646,13 @@ export function CancelAction({
   };
 
   return (
-    <Box mt={1}>
-      <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
+    <>
+      <Button
+        variant="outlined"
+        className={classes.danger}
+        onClick={() => setOpen(true)}
+        disabled={busy}
+      >
         Cancel order
       </Button>
       {problem && (
@@ -579,7 +660,7 @@ export function CancelAction({
           variant="body2"
           color="error"
           role="alert"
-          style={{ marginTop: 8 }}
+          className={classes.note}
         >
           {problem}
         </Typography>
@@ -603,7 +684,7 @@ export function CancelAction({
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   );
 }
 
@@ -620,6 +701,7 @@ export function DismissAction({
   state: OrderState;
 }) {
   const api = useApi(machineryOrderApiRef);
+  const classes = useStyles();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -644,7 +726,7 @@ export function DismissAction({
   };
 
   return (
-    <Box mt={1}>
+    <>
       <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
         Dismiss
       </Button>
@@ -653,7 +735,7 @@ export function DismissAction({
           variant="body2"
           color="error"
           role="alert"
-          style={{ marginTop: 8 }}
+          className={classes.note}
         >
           {problem}
         </Typography>
@@ -676,7 +758,7 @@ export function DismissAction({
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   );
 }
 
@@ -694,6 +776,7 @@ export function ExtendAction({
   state: OrderState;
 }) {
   const api = useApi(machineryOrderApiRef);
+  const classes = useStyles();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lifetime, setLifetime] = useState('');
@@ -724,7 +807,7 @@ export function ExtendAction({
   };
 
   return (
-    <Box mt={1}>
+    <>
       <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
         Extend
       </Button>
@@ -733,7 +816,7 @@ export function ExtendAction({
           variant="body2"
           color="error"
           role="alert"
-          style={{ marginTop: 8 }}
+          className={classes.note}
         >
           {problem}
         </Typography>
@@ -767,7 +850,7 @@ export function ExtendAction({
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   );
 }
 
@@ -786,6 +869,7 @@ export function TeardownAction({
   state: OrderState;
 }) {
   const api = useApi(machineryOrderApiRef);
+  const classes = useStyles();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
@@ -793,11 +877,9 @@ export function TeardownAction({
   const id = order.metadata.name;
   if (teardownAsked(order)) {
     return (
-      <Box mt={1}>
-        <Typography variant="body2" role="status">
-          Removal requested. Its pull request follows, then someone approves it.
-        </Typography>
-      </Box>
+      <Typography variant="body2" role="status" className={classes.note}>
+        Removal requested. Its pull request follows, then someone approves it.
+      </Typography>
     );
   }
   if (!canTeardown(order) || !state.token) return null;
@@ -824,8 +906,13 @@ export function TeardownAction({
   };
 
   return (
-    <Box mt={1}>
-      <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
+    <>
+      <Button
+        variant="outlined"
+        className={classes.danger}
+        onClick={() => setOpen(true)}
+        disabled={busy}
+      >
         Tear down
       </Button>
       {problem && (
@@ -833,7 +920,7 @@ export function TeardownAction({
           variant="body2"
           color="error"
           role="alert"
-          style={{ marginTop: 8 }}
+          className={classes.note}
         >
           {problem}
         </Typography>
@@ -865,7 +952,7 @@ export function TeardownAction({
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   );
 }
 
@@ -922,6 +1009,7 @@ function OrderStatusContent({
   state: OrderState;
 }) {
   const config = useApi(configApiRef);
+  const classes = useStyles();
   const uiLink = orderUiLink(
     config.getOptionalString('machineryOrder.uiUrl'),
     order.metadata.name,
@@ -937,17 +1025,23 @@ function OrderStatusContent({
         >
           {summary.title}
         </Typography>
-        <Chip size="small" label={summary.phase} />
+        <Chip
+          size="small"
+          label={summary.phase}
+          className={summary.tone === 'ok' ? classes.chipOk : undefined}
+        />
       </Box>
-      <Typography variant="body1" gutterBottom>
-        <strong>Waiting on:</strong> {summary.waitingOn.text}
-        {summary.waitingOn.pullRequest?.url && (
-          <>
-            {' '}
-            (<Link to={summary.waitingOn.pullRequest.url}>pull request</Link>)
-          </>
-        )}
-      </Typography>
+      {summary.waitingOn.who !== 'nobody' && (
+        <Typography variant="body1" gutterBottom>
+          <strong>Waiting on:</strong> {summary.waitingOn.text}
+          {summary.waitingOn.pullRequest?.url && (
+            <>
+              {' '}
+              (<Link to={summary.waitingOn.pullRequest.url}>pull request</Link>)
+            </>
+          )}
+        </Typography>
+      )}
       <ApproveHint order={order} state={state} />
       {summary.tone === 'error' && (
         <Box my={1}>
@@ -965,11 +1059,13 @@ function OrderStatusContent({
         metadata={statusRows(order, summary, uiLink)}
         options={KEEP_LABELS}
       />
-      <ChangeAction order={order} state={state} />
-      <ExtendAction order={order} state={state} />
-      <TeardownAction order={order} state={state} />
-      <CancelAction order={order} state={state} />
-      <DismissAction order={order} state={state} />
+      <div className={classes.actions}>
+        <ChangeAction order={order} state={state} />
+        <ExtendAction order={order} state={state} />
+        <TeardownAction order={order} state={state} />
+        <CancelAction order={order} state={state} />
+        <DismissAction order={order} state={state} />
+      </div>
       <Timeline order={order} />
     </>
   );
@@ -1050,8 +1146,8 @@ export function OrderStatusCard({
 }
 
 /**
- * "How to use": the order's usage text as Markdown. CommonMark without raw
- * HTML: HTML in the text is shown as text, not rendered. Hidden unless the
+ * "How to use": the order's usage text as Markdown (GFM) without raw HTML:
+ * HTML in the text is shown as text, not rendered. Hidden unless the
  * order is Ready and has a text.
  */
 export function OrderUsageCard({
@@ -1075,8 +1171,7 @@ export function OrderUsageCard({
               {isPlatformPart(part) && ' (platform team)'}
             </Typography>
           )}
-          {/* common-mark: core-components renders raw HTML only for gfm. */}
-          <MarkdownContent content={part.text} dialect="common-mark" />
+          <UsageMarkdown content={part.text} />
         </Fragment>
       ))}
       {usage.usage.error && (
