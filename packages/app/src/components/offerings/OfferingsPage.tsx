@@ -14,6 +14,7 @@ import { useApi } from '@backstage/core-plugin-api';
 import { catalogApiRef } from '@backstage/plugin-catalog-react';
 import { useEffect, useState } from 'react';
 import { OfferingCard } from './OfferingCard';
+import { SuggestOrder } from './SuggestOrder';
 import { groupOfferings, OFFERING_TYPE, OfferingGroup } from './offerings';
 
 const OfferingsContent = () => {
@@ -87,6 +88,7 @@ export const OfferingsPage = () => (
           read the docs. Each offering is a catalog entity.
         </SupportButton>
       </ContentHeader>
+      <SuggestOrder />
       <OfferingsContent />
     </Content>
   </Page>

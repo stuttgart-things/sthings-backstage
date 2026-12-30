@@ -187,6 +187,11 @@ machineryOrder:
   # ZITADEL project of the order service: the fields ask for the user's
   # token with its audience and roles (frontend-visible, not a secret).
   zitadelProjectId: ${MACHINERY_ORDER_ZITADEL_PROJECT_ID:-}
+  # "Describe what you need" on /offerings (docs/machinery-order.md); both
+  # unset = off.
+  suggest:
+    baseUrl: ${MACHINERY_ORDER_SUGGEST_URL:-}
+    orderTemplate: ${MACHINERY_ORDER_SUGGEST_TEMPLATE:-}
 
 catalog:
   import:

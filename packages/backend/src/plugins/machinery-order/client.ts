@@ -61,6 +61,21 @@ export class OrderServiceClient {
     });
   }
 
+  /**
+   * The client for suggestions from free text (#264): claim-machinery-api,
+   * which takes the same user token. Undefined when
+   * machineryOrder.suggest.baseUrl is unset. The timeout is above the API's
+   * own 30 seconds for the language model, so its answer arrives.
+   */
+  static suggestFromConfig(config: Config): OrderServiceClient | undefined {
+    // getOptional: an unset env var in app-config is '', which
+    // getOptionalString refuses; it means off.
+    const baseUrl = config.getOptional(`${CONFIG_KEY}.suggest.baseUrl`);
+    return typeof baseUrl === 'string' && baseUrl.trim()
+      ? new OrderServiceClient({ baseUrl: baseUrl.trim(), timeoutMs: 40_000 })
+      : undefined;
+  }
+
   /** Link to the order's page in the order service UI; undefined without uiUrl. */
   orderUrl(id: string): string | undefined {
     if (!this.uiUrl) return undefined;

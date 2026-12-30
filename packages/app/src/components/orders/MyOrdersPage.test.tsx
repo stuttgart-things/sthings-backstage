@@ -47,6 +47,7 @@ const openWatch = () =>
 
 async function render(api: Partial<MachineryOrderApi>, route = '/orders') {
   const full: MachineryOrderApi = {
+    suggest: jest.fn(),
     listTemplates: jest.fn(),
     getTemplate: jest.fn(),
     listManagementClusters: jest.fn(),

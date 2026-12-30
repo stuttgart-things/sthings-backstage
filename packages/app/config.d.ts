@@ -68,5 +68,15 @@ export interface Config {
      * @visibility frontend
      */
     uiUrl?: string;
+    /** Suggestions from free text on /offerings (#264). */
+    suggest?: {
+      /**
+       * The order form a suggestion opens, as <namespace>/<name> of a
+       * template with the fields of "Order from catalog". Unset: the box is
+       * not shown.
+       * @visibility frontend
+       */
+      orderTemplate?: string;
+    };
   };
 }

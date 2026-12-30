@@ -1,3 +1,4 @@
+import { ConfigReader } from '@backstage/config';
 import express from 'express';
 import { createServer, IncomingMessage, request, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
@@ -10,6 +11,7 @@ import {
   changeBody,
   extendBody,
   listQuery,
+  suggestBody,
   teardownBody,
 } from './router';
 import { filterBlock, splitBlocks } from './sse';
@@ -1409,6 +1411,146 @@ describe('machinery-order:create', () => {
     const action = createMachineryOrderAction({ client: undefined });
     const { ctx } = context(input, { orderToken: TOKEN });
     await expect(action.handler(ctx)).rejects.toThrow(/machineryOrder.baseUrl/);
+  });
+});
+
+describe('POST /suggest (#264)', () => {
+  const PATH = 'POST /api/v1/claim-templates/suggest';
+
+  async function serve(suggestClient?: OrderServiceClient, user = true) {
+    const app = express();
+    app.use(
+      createOrdersRouter({
+        suggestClient,
+        logger: logger as any,
+        requireUser: async () => {
+          if (!user) throw new Error('not signed in');
+        },
+      }),
+    );
+    app.use(
+      (
+        err: Error,
+        _req: express.Request,
+        res: express.Response,
+        _next: express.NextFunction,
+      ) => {
+        res.status(401).json({ error: err.message });
+      },
+    );
+    const server = app.listen(0);
+    const { port } = server.address() as AddressInfo;
+    const post = async (body: unknown, token: string | undefined = TOKEN) => {
+      const res = await fetch(`http://127.0.0.1:${port}/suggest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'X-Order-Token': token } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    return {
+      post,
+      close: () => {
+        server.closeAllConnections();
+        server.close();
+      },
+    };
+  }
+
+  it('sends only the text, with the token of the user', async () => {
+    const answer = { template: 'vm', parameters: { name: 'web-1' } };
+    const api = await fakeOrderService({
+      [PATH]: { status: 200, body: answer },
+    });
+    // No order service configured: suggestions do not need it.
+    const s = await serve(new OrderServiceClient({ baseUrl: api.url }));
+    try {
+      const r = await s.post({ intent: ' a VM ', requested_by: 'x' });
+      expect(r).toEqual({ status: 200, body: answer });
+      expect(api.seen).toEqual([
+        {
+          method: 'POST',
+          path: '/api/v1/claim-templates/suggest',
+          authorization: `Bearer ${TOKEN}`,
+          body: { intent: 'a VM' },
+        },
+      ]);
+    } finally {
+      s.close();
+      api.close();
+    }
+  });
+
+  it('passes the errors of the API through', async () => {
+    const api = await fakeOrderService({
+      [PATH]: { status: 403, body: { error: 'nothing to order' } },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: api.url }));
+    try {
+      expect(await s.post({ intent: 'a VM' })).toEqual({
+        status: 403,
+        body: { error: 'nothing to order' },
+      });
+    } finally {
+      s.close();
+      api.close();
+    }
+  });
+
+  it('calls nothing without user, token, text or configuration', async () => {
+    const api = await fakeOrderService({});
+    const client = new OrderServiceClient({ baseUrl: api.url });
+    const on = await serve(client);
+    const off = await serve();
+    const anonymous = await serve(client, false);
+    try {
+      expect((await on.post({ intent: 'a VM' }, '')).status).toBe(401);
+      expect((await on.post({ intent: ' ' })).status).toBe(400);
+      expect((await off.post({ intent: 'a VM' })).status).toBe(503);
+      expect((await anonymous.post({ intent: 'a VM' })).status).toBe(401);
+      expect(api.seen).toEqual([]);
+    } finally {
+      on.close();
+      off.close();
+      anonymous.close();
+      api.close();
+    }
+  });
+
+  it('answers 502 without naming the host when the API is down', async () => {
+    const api = await fakeOrderService({});
+    api.close();
+    const s = await serve(new OrderServiceClient({ baseUrl: api.url }));
+    try {
+      expect(await s.post({ intent: 'a VM' })).toEqual({
+        status: 502,
+        body: { error: 'suggestions are not reachable' },
+      });
+    } finally {
+      s.close();
+    }
+  });
+
+  it('limits the text', () => {
+    expect(suggestBody({ intent: 'x'.repeat(2000) })).toHaveProperty('body');
+    expect(suggestBody({ intent: 'x'.repeat(2001) })).toHaveProperty('error');
+    expect(suggestBody({ intent: 1 })).toHaveProperty('error');
+    expect(suggestBody(undefined)).toHaveProperty('error');
+  });
+
+  it('is off unless configured', () => {
+    const from = (machineryOrder: any) =>
+      OrderServiceClient.suggestFromConfig(
+        new ConfigReader({ machineryOrder }),
+      );
+    expect(from({ baseUrl: 'https://orders' })).toBeUndefined();
+    expect(from({ suggest: { baseUrl: '' } })).toBeUndefined();
+    expect(from({ suggest: { baseUrl: 'https://api/' } })?.baseUrl).toBe(
+      'https://api',
+    );
   });
 });
 

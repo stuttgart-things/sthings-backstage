@@ -56,6 +56,7 @@ async function render(
   machineryOrder: Record<string, string> = {},
 ) {
   const full: MachineryOrderApi = {
+    suggest: jest.fn(),
     listTemplates: jest.fn(),
     getTemplate: jest.fn(),
     listManagementClusters: jest.fn(),

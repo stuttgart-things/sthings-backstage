@@ -33,6 +33,7 @@ export const ordersPlugin = createBackendPlugin({
         httpRouter.use(
           createOrdersRouter({
             client,
+            suggestClient: OrderServiceClient.suggestFromConfig(config),
             logger,
             requireUser: req => httpAuth.credentials(req, { allow: ['user'] }),
           }),
