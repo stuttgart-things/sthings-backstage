@@ -1,3 +1,11 @@
+# [1.74.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.73.0...v1.74.0) (2026-12-30)
+
+
+### Features
+
+* **offerings:** LLM key card for LabUL ([#399](https://github.com/stuttgart-things/sthings-backstage/issues/399)) ([6ff858e](https://github.com/stuttgart-things/sthings-backstage/commit/6ff858ebc1b3613fe2910a538171a949d3f5c416))
+* **orders:** cancel an order, and show what a waiting order waits for ([#398](https://github.com/stuttgart-things/sthings-backstage/issues/398)) ([285cd91](https://github.com/stuttgart-things/sthings-backstage/commit/285cd91209bc6a59979fb55c042a1bdb82fe323a))
+
 # [1.73.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.72.0...v1.73.0) (2026-12-30)
 
 
