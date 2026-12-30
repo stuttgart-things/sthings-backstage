@@ -1,3 +1,10 @@
+# [1.70.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.69.0...v1.70.0) (2026-12-30)
+
+
+### Features
+
+* **orders:** /orders?template= shows the orders of one template, used by the Micro-VM card ([#393](https://github.com/stuttgart-things/sthings-backstage/issues/393)) ([c1f4a5d](https://github.com/stuttgart-things/sthings-backstage/commit/c1f4a5d21aab63cab66e9d8af74fb7db55c8b17e))
+
 # [1.69.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.68.0...v1.69.0) (2026-12-29)
 
 
