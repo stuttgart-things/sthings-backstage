@@ -30,10 +30,11 @@ const OFFERINGS = resolve(
   '../../../../../catalog/offerings-labul.yaml',
 );
 
-function orderLink(): string {
-  const url = /url: (portal:\S*formData=\S+)/.exec(
-    readFileSync(OFFERINGS, 'utf8'),
-  )?.[1];
+function orderLink(name: string): string {
+  const formData = encodeURIComponent(JSON.stringify({ template: name }));
+  const url = readFileSync(OFFERINGS, 'utf8')
+    .match(/portal:\S*formData=\S+/g)
+    ?.find(u => u.endsWith(`formData=${formData}`));
   return offeringHref(url!);
 }
 
@@ -42,8 +43,8 @@ const template = (name: string, title: string) => ({
   spec: { type: 'claim', source: 'oci://example', parameters: [] },
 });
 
-async function openForm(templates: any[]) {
-  window.history.pushState({}, '', orderLink());
+async function openForm(name: string, templates: any[]) {
+  window.history.pushState({}, '', orderLink(name));
   await renderInTestApp(
     <TestApiProvider
       apis={[
@@ -91,28 +92,31 @@ async function openForm(templates: any[]) {
   );
 }
 
-describe('the Micro-VM offering', () => {
+describe.each([
+  ['micro-vm', 'Micro-VM'],
+  ['llm-key', 'LLM Key'],
+])('the %s offering', (name, title) => {
   afterEach(() => window.history.pushState({}, '', '/'));
 
-  it('opens the order form with micro-vm picked', async () => {
-    expect(orderLink()).toMatch(
+  it('opens the order form with its template picked', async () => {
+    expect(orderLink(name)).toMatch(
       /^\/create\/templates\/default\/order-from-catalog\?/,
     );
-    await openForm([
+    await openForm(name, [
       template('minio-bucket', 'Bucket'),
-      template('micro-vm', 'Micro-VM'),
+      template(name, title),
     ]);
     expect(
-      await screen.findByRole('button', { name: /Micro-VM/ }),
+      await screen.findByRole('button', { name: new RegExp(title) }),
     ).toBeInTheDocument();
   });
 
   it('picks nothing for a user who may not order it', async () => {
-    await openForm([template('minio-bucket', 'Bucket')]);
+    await openForm(name, [template('minio-bucket', 'Bucket')]);
     await waitFor(() =>
       expect(screen.getByLabelText(/Template/)).toBeInTheDocument(),
     );
-    expect(screen.queryByText('Micro-VM')).not.toBeInTheDocument();
-    expect(screen.queryByText('micro-vm')).not.toBeInTheDocument();
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    expect(screen.queryByText(name)).not.toBeInTheDocument();
   });
 });

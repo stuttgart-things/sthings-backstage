@@ -53,7 +53,7 @@ Location `sthings-backstage-offerings` in that instance's catalog index
 LabUL also loads [`catalog/offerings-labul.yaml`](../catalog/offerings-labul.yaml)
 (Location `sthings-backstage-offerings-labul` in
 [`services/sthings-labul/catalog-index.yaml`](https://github.com/stuttgart-things/backstage-resources/blob/main/services/sthings-labul/catalog-index.yaml)):
-offerings only LabUL has, such as the Micro-VM. Its names must not repeat one
+offerings only LabUL has: the Micro-VM and the LLM key. Its names must not repeat one
 of `offerings.yaml`.
 
 The dev and Harvester files use the same entity names; each instance loads
