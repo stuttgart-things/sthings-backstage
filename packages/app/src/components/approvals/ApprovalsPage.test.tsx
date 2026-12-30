@@ -104,6 +104,7 @@ async function render(
     watchOrders: openWatch(),
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
+    cancelOrder: jest.fn(),
     dismissOrder: jest.fn(),
     extendOrder: jest.fn(),
     teardownOrder: jest.fn(),

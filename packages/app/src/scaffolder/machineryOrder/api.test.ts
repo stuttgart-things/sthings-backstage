@@ -69,6 +69,7 @@ describe('MachineryOrderClient', () => {
     ).resolves.toEqual(o);
     await c.rejectOrder('ord-1', 'tok', { reason: 'no' });
     await c.dismissOrder('ord-1', 'tok', { resourceVersion: '4' });
+    await c.cancelOrder('ord-1', 'tok', { resourceVersion: '5' });
     expect(fetch.mock.calls[0]).toEqual([
       'http://backstage/api/orders/orders/ord-1/approve',
       {
@@ -91,6 +92,12 @@ describe('MachineryOrderClient', () => {
       JSON.stringify({ resourceVersion: '4' }),
     );
     expect(fetch.mock.calls[1][1]?.body).toBe(JSON.stringify({ reason: 'no' }));
+    expect(fetch.mock.calls[3][0]).toBe(
+      'http://backstage/api/orders/orders/ord-1/cancel',
+    );
+    expect(fetch.mock.calls[3][1]?.body).toBe(
+      JSON.stringify({ resourceVersion: '5' }),
+    );
   });
 
   it("shows the service's 403 and 409 on a decision", async () => {

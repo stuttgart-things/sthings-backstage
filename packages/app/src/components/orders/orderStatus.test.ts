@@ -4,6 +4,8 @@ import {
   parseOrderEvents,
 } from '../../scaffolder/machineryOrder/api';
 import {
+  canCancel,
+  cancelAsked,
   canChange,
   canExtend,
   canTeardown,
@@ -50,6 +52,7 @@ describe('summarize: who the order waits on (stuttgart-things#5149)', () => {
     [undefined, 'Order received', 'service'],
     ['Ordered', 'Order received', 'service'],
     ['Placed', 'Order received', 'service'],
+    ['WaitingForCapacity', 'Waiting for capacity', 'capacity'],
     ['PROpen', 'Waiting for approval', 'platform'],
     ['Merged', 'Approved, rolling out', 'flux'],
     ['Applied', 'Approved, rolling out', 'flux'],
@@ -486,6 +489,88 @@ describe('changes of an order (machinery-order-service#67)', () => {
       ),
     ).toBe('cpu: 2 → 4, disk: (default) → 50, size: small → large');
   });
+});
+
+describe('waiting for capacity (machinery-order-service ADR 0010)', () => {
+  const lifetime = {
+    requested: '48h0m0s',
+    expiresAt: '2027-01-01T20:14:44Z',
+    limit: '2027-01-06T20:14:44Z',
+  };
+  const waiting = order('WaitingForCapacity', {
+    spec: { lifetime },
+    status: {
+      expiresAt: '2027-01-01T20:14:44Z',
+      capacity: {
+        pool: 'kata-labul',
+        position: 1,
+        reason: 'needs memory 8Gi (2Gi free)',
+        waitingSince: '2026-12-30T20:14:44Z',
+      },
+    },
+  });
+
+  it('says what it waits for and its position', () => {
+    expect(summarize(waiting).waitingOn.text).toBe(
+      'Free capacity in kata-labul: needs memory 8Gi (2Gi free). Position 1 in the queue. It goes on by itself once it fits',
+    );
+  });
+
+  it('has no expiry and no extend while it waits', () => {
+    expect(expiresAtOf(waiting)).toBeUndefined();
+    expect(canExtend(waiting)).toBe(false);
+    const rule = order('WaitingForCapacity', {
+      spec: { lifetime, autoMerge: { expiresAt: '2026-12-31T00:00:00Z' } },
+    });
+    expect(expiresAtOf(rule)).toBe('2026-12-31T00:00:00Z');
+    expect(canExtend(rule)).toBe(false);
+  });
+
+  it('expires again once the lifetime started anew', () => {
+    const capacity = {
+      waitingSince: '2026-12-30T20:14:44Z',
+      admittedAt: '2026-12-30T20:19:45Z',
+    };
+    const admitted = order('Placed', {
+      spec: { lifetime },
+      status: { capacity },
+    });
+    expect(expiresAtOf(admitted)).toBeUndefined();
+    const started = order('PROpen', {
+      spec: { lifetime: { ...lifetime, startedAt: '2026-12-30T20:19:45Z' } },
+      status: { capacity },
+    });
+    expect(expiresAtOf(started)).toBe(lifetime.expiresAt);
+    expect(canExtend(started)).toBe(true);
+  });
+
+  it('names both events in the timeline', () => {
+    expect(historyTitle({ phase: 'Placed', event: 'CapacityAvailable' })).toBe(
+      'Capacity available',
+    );
+    expect(historyTitle({ phase: 'WaitingForCapacity' })).toBe(
+      'Waiting for capacity',
+    );
+  });
+});
+
+describe('canCancel', () => {
+  it.each([undefined, 'Ordered', 'Placed', 'WaitingForCapacity', 'PROpen'])(
+    '%s: before the merge',
+    phase => {
+      expect(canCancel(order(phase))).toBe(true);
+      const asked = order(phase, { spec: { cancel: true } });
+      expect(canCancel(asked)).toBe(false);
+      expect(cancelAsked(asked)).toBe(true);
+    },
+  );
+  it.each(['Merged', 'Ready', 'TeardownPROpen', 'Failed', 'Cancelled'])(
+    '%s: not any more',
+    phase => {
+      expect(canCancel(order(phase))).toBe(false);
+      expect(cancelAsked(order(phase, { spec: { cancel: true } }))).toBe(false);
+    },
+  );
 });
 
 describe('liveText', () => {

@@ -48,6 +48,8 @@ export type WaitingOnWho =
   | 'flux'
   /** Crossplane and its provider build the resource. */
   | 'crossplane'
+  /** Others' orders: the capacity pool is full. */
+  | 'capacity'
   /** Nobody: the order is done (Ready, cancelled, removed, closed). */
   | 'nobody';
 
@@ -78,6 +80,7 @@ export interface OrderSummary {
 const TITLES: Record<string, string> = {
   Ordered: 'Order received',
   Placed: 'Order received',
+  WaitingForCapacity: 'Waiting for capacity',
   PROpen: 'Waiting for approval',
   Merged: 'Approved, rolling out',
   Applied: 'Approved, rolling out',
@@ -115,6 +118,8 @@ const EVENT_TITLES: Record<string, string> = {
   ExpiryWarning: 'Lifetime runs out soon',
   ExpiryReminder: 'Lifetime ran out, removal waits for approval',
   ExpiryWithdrawn: 'Removal after expiry withdrawn',
+  WaitingForCapacity: 'Waiting for capacity',
+  CapacityAvailable: 'Capacity available',
 };
 
 /** A timeline entry's title: its event when it has a known one, else its phase. */
@@ -255,6 +260,12 @@ function summarizePhase(order: MachineryOrder): OrderSummary {
           text: 'The order service: it renders the order and opens its pull request',
         },
       };
+    case 'WaitingForCapacity':
+      return {
+        ...base,
+        tone: 'progress',
+        waitingOn: { who: 'capacity', text: capacityText(order) },
+      };
     case 'PROpen':
       return {
         ...base,
@@ -357,6 +368,51 @@ function summarizePhase(order: MachineryOrder): OrderSummary {
   }
 }
 
+/** What a waiting order waits for: "Free capacity in kata-labul: needs …". */
+function capacityText(order: MachineryOrder): string {
+  const c = order.status?.capacity;
+  const where = c?.pool ? ` in ${c.pool}` : '';
+  const why = c?.reason ? `: ${c.reason}` : '';
+  const place = c?.position ? `. Position ${c.position} in the queue` : '';
+  return `Free capacity${where}${why}${place}. It goes on by itself once it fits`;
+}
+
+/**
+ * Whether the lifetime does not count now (machinery-order-service ADR
+ * 0010): the order waits for capacity, or got its place and the service has
+ * not started the lifetime anew yet. As the service's `LifetimePaused`.
+ */
+export function lifetimePaused(order: MachineryOrder): boolean {
+  if (!order.spec?.lifetime) return false;
+  if (order.status?.phase === 'WaitingForCapacity') return true;
+  const c = order.status?.capacity;
+  if (!c?.waitingSince || !c.admittedAt) return false;
+  const started = order.spec.lifetime.startedAt;
+  return !started || Date.parse(started) < Date.parse(c.admittedAt);
+}
+
+/** The phases before the merge, in which an order can be cancelled. */
+const CANCEL_PHASES = ['Ordered', 'Placed', 'WaitingForCapacity', 'PROpen'];
+
+/**
+ * Whether to offer "Cancel order": it is not merged and nobody cancelled it
+ * yet. As the service decides (BeforeMerge); who may is its answer.
+ */
+export function canCancel(order: MachineryOrder): boolean {
+  return (
+    !order.spec?.cancel &&
+    CANCEL_PHASES.includes(order.status?.phase || 'Ordered')
+  );
+}
+
+/** Whether a cancel was asked for and the phase does not show it yet. */
+export function cancelAsked(order: MachineryOrder): boolean {
+  return (
+    !!order.spec?.cancel &&
+    CANCEL_PHASES.includes(order.status?.phase || 'Ordered')
+  );
+}
+
 /** Whether an open pull request of the order waits for a decision. */
 export function waitsForApproval(phase: string | undefined): boolean {
   return (
@@ -436,11 +492,12 @@ export function expiresAtOf(order: MachineryOrder): string | undefined {
   ) {
     return undefined;
   }
+  const paused = lifetimePaused(order);
   const candidates = [
-    order.spec?.lifetime?.expiresAt,
+    paused ? undefined : order.spec?.lifetime?.expiresAt,
     order.spec?.autoMerge?.expiresAt,
   ].filter((v): v is string => !!v && !Number.isNaN(Date.parse(v)));
-  if (!candidates.length) return order.status?.expiresAt;
+  if (!candidates.length) return paused ? undefined : order.status?.expiresAt;
   return candidates.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a));
 }
 
@@ -523,6 +580,7 @@ export const EXPIRY_REQUESTER = 'service:machinery-order-service';
  */
 export function canExtend(order: MachineryOrder): boolean {
   if (!order.spec?.lifetime || !expiresAtOf(order)) return false;
+  if (lifetimePaused(order)) return false;
   const phase = order.status?.phase;
   if (phase === 'TearingDown') return false;
   if (phase === 'TeardownPROpen') {

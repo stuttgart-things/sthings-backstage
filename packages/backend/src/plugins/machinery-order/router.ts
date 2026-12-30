@@ -258,6 +258,7 @@ export function teardownBody(
  *   GET /orders/:id/watch     its changes as server-sent events (below)
  *   POST /orders/:id/approve  approve its pull request ({comment?, resourceVersion?})
  *   POST /orders/:id/reject   reject it ({reason, resourceVersion?})
+ *   POST /orders/:id/cancel   cancel an order before its merge ({resourceVersion?})
  *   POST /orders/:id/dismiss  close a Failed/Cancelled order ({resourceVersion?});
  *                             the service checks that nothing of it is left (#368)
  *   POST /orders/:id/extend   extend its lifetime ({lifetime?|until?, resourceVersion?},
@@ -394,7 +395,14 @@ export function createOrdersRouter(
 
   const decide =
     (
-      verb: 'approve' | 'reject' | 'dismiss' | 'extend' | 'change' | 'teardown',
+      verb:
+        | 'approve'
+        | 'reject'
+        | 'cancel'
+        | 'dismiss'
+        | 'extend'
+        | 'change'
+        | 'teardown',
       shape: (
         body: unknown,
       ) => { body: Record<string, unknown> } | { error: string },
@@ -432,6 +440,9 @@ export function createOrdersRouter(
     json,
     decide('reject', b => decisionBody(b, 'reason')),
   );
+  // Only before the merge (409 after it); an order the user may not see is
+  // a 404. The body is that of a dismiss: resourceVersion only.
+  router.post('/orders/:id/cancel', json, decide('cancel', dismissBody));
   // Whether anything of the order is left is the service's check (409 with
   // the reason); whose order it is, too (403).
   router.post('/orders/:id/dismiss', json, decide('dismiss', dismissBody));
