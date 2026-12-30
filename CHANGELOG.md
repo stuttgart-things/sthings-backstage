@@ -1,3 +1,10 @@
+# [1.72.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.71.0...v1.72.0) (2026-12-30)
+
+
+### Features
+
+* **offerings:** describe what you need, get a suggested order ([#264](https://github.com/stuttgart-things/sthings-backstage/issues/264)) ([#395](https://github.com/stuttgart-things/sthings-backstage/issues/395)) ([3a559c4](https://github.com/stuttgart-things/sthings-backstage/commit/3a559c4441e1cb7e6473a76a03c26e9199877195))
+
 # [1.71.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.70.0...v1.71.0) (2026-12-30)
 
 
