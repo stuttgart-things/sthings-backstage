@@ -23,7 +23,7 @@ metadata:
   links:
     - url: portal:/create/templates/default/order-from-catalog?formData=%7B%22template%22%3A%22micro-vm%22%7D
       title: Order
-    - url: portal:/orders
+    - url: portal:/orders?template=micro-vm
       title: My orders
 spec:
   type: offering

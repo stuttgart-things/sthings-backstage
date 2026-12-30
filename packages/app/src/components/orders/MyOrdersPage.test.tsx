@@ -45,7 +45,7 @@ const openWatch = () =>
       }),
   );
 
-async function render(api: Partial<MachineryOrderApi>) {
+async function render(api: Partial<MachineryOrderApi>, route = '/orders') {
   const full: MachineryOrderApi = {
     listTemplates: jest.fn(),
     getTemplate: jest.fn(),
@@ -81,7 +81,7 @@ async function render(api: Partial<MachineryOrderApi>) {
     >
       <MyOrdersPage />
     </TestApiProvider>,
-    { routeEntries: ['/orders'] },
+    { routeEntries: [route] },
   );
   return full;
 }
@@ -111,5 +111,44 @@ describe('MyOrdersPage (machinery-order-service#117)', () => {
   it('says when there are no orders', async () => {
     await render({ listOrders: jest.fn(async () => ({ items: [] })) });
     expect(await screen.findByText(/No orders yet/)).toBeInTheDocument();
+  });
+
+  const mixed = () =>
+    jest.fn(async () => ({
+      items: [
+        order('ord-vm'),
+        order('ord-micro', { spec: { template: 'micro-vm' } }),
+      ],
+    }));
+
+  it('shows only the orders of ?template=, until the filter is removed', async () => {
+    await render({ listOrders: mixed() }, '/orders?template=micro-vm');
+    expect(await screen.findByText('ord-micro')).toBeInTheDocument();
+    expect(screen.queryByText('ord-vm')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Show orders of every template'));
+    expect(await screen.findByText('ord-vm')).toBeInTheDocument();
+    expect(screen.getByText('ord-micro')).toBeInTheDocument();
+    expect(screen.queryByText('Template: micro-vm')).not.toBeInTheDocument();
+  });
+
+  it('keeps the template filter for every order the user may see', async () => {
+    const api = await render(
+      { listOrders: mixed() },
+      '/orders?template=micro-vm',
+    );
+    await screen.findByText('ord-micro');
+    fireEvent.click(screen.getByLabelText('All I may see'));
+    await waitFor(() =>
+      expect(api.listOrders).toHaveBeenLastCalledWith(TOKEN, {}),
+    );
+    expect(await screen.findByText('ord-micro')).toBeInTheDocument();
+    expect(screen.queryByText('ord-vm')).not.toBeInTheDocument();
+  });
+
+  it('names the template when it has no orders', async () => {
+    await render({}, '/orders?template=micro-vm');
+    expect(
+      await screen.findByText('No orders of micro-vm yet.'),
+    ).toBeInTheDocument();
   });
 });
