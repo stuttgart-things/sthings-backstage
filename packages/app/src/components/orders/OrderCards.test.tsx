@@ -69,6 +69,7 @@ async function render(
     watchOrders: jest.fn(),
     approveOrder: jest.fn(),
     rejectOrder: jest.fn(),
+    cancelOrder: jest.fn(),
     dismissOrder: jest.fn(),
     extendOrder: jest.fn(),
     teardownOrder: jest.fn(),
@@ -305,6 +306,71 @@ describe('OrderCards', () => {
     expect(await screen.findByText('Closed')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Dismiss' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('cancels a waiting order after a confirmation', async () => {
+    const waiting = order('WaitingForCapacity', {
+      capacity: {
+        pool: 'kata-labul',
+        position: 1,
+        reason: 'needs memory 8Gi (2Gi free)',
+        deadline: '2026-12-31T20:14:44Z',
+      },
+    });
+    waiting.metadata.resourceVersion = '41';
+    waiting.spec = {
+      ...waiting.spec,
+      lifetime: { requested: '48h0m0s', expiresAt: '2027-01-01T20:14:44Z' },
+    };
+    const asked = {
+      ...waiting,
+      spec: { ...waiting.spec, cancel: true },
+    };
+    const { api } = await render({
+      getOrder: jest.fn(async () => waiting),
+      cancelOrder: jest.fn(async () => asked),
+    });
+    expect(await screen.findByText('Waiting for capacity')).toBeInTheDocument();
+    expect(screen.getByText(/needs memory 8Gi/)).toBeInTheDocument();
+    expect(screen.getByText(/then it is cancelled/)).toBeInTheDocument();
+    expect(screen.getByText(/starts after the wait/)).toBeInTheDocument();
+    expect(screen.queryByText('Expires')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
+    expect(await screen.findByText(/^Nothing is built/)).toBeInTheDocument();
+    expect(api.cancelOrder).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await waitFor(() =>
+      expect(api.cancelOrder).toHaveBeenCalledWith('ord-1', TOKEN, {
+        resourceVersion: '41',
+      }),
+    );
+    expect(await screen.findByText(/Cancel requested/)).toBeInTheDocument();
+  });
+
+  it("shows the service's refusal of a cancel", async () => {
+    await render({
+      getOrder: jest.fn(async () => order('PROpen')),
+      cancelOrder: jest.fn(async () => {
+        throw toMachineryOrderError(409, { error: 'the order is merged' });
+      }),
+    });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cancel order' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cancel order' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The order is merged.',
+    );
+  });
+
+  it('has no cancel for a Ready order', async () => {
+    await render({ getOrder: jest.fn(async () => order('Ready')) });
+    expect((await screen.findAllByText('Ready')).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole('button', { name: 'Cancel order' }),
     ).not.toBeInTheDocument();
   });
 

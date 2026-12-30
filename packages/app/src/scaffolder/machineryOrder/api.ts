@@ -116,6 +116,12 @@ export interface RejectInput {
   resourceVersion?: string;
 }
 
+/** Body of a cancel. */
+export interface CancelInput {
+  /** The order as the user saw it; the service answers 409 if it moved. */
+  resourceVersion?: string;
+}
+
 /** Body of a dismiss (#368). */
 export interface DismissInput {
   /** The order as the user saw it; the service answers 409 if it moved. */
@@ -196,7 +202,30 @@ export interface OrderLifetime {
   expiresAt?: string;
   /** RFC 3339: the latest expiry an extension may reach; unset = none. */
   limit?: string;
+  /**
+   * RFC 3339: when it started to count, if not at the intake (after a wait
+   * for capacity, and once more at the first Ready).
+   */
+  startedAt?: string;
   extensions?: { by?: string; at?: string; from?: string; to?: string }[];
+}
+
+/**
+ * `status.capacity`: where the order stands in its capacity pool
+ * (machinery-order-service ADR 0010); absent without a pool.
+ */
+export interface OrderCapacity {
+  pool?: string;
+  /** RFC 3339; absent when the order never waited. */
+  waitingSince?: string;
+  /** RFC 3339: a waiting order is cancelled then. */
+  deadline?: string;
+  /** Place in the queue while it waits, from 1. */
+  position?: number;
+  /** What it waits for, e.g. "needs memory 8Gi (2Gi free)". */
+  reason?: string;
+  /** RFC 3339: when it got its place. */
+  admittedAt?: string;
 }
 
 /** One entry of `status.history`. */
@@ -230,6 +259,8 @@ export interface MachineryOrder {
     requestedBy?: string;
     /** Why the orderer needs it. */
     reason?: string;
+    /** The order was asked to be cancelled. */
+    cancel?: boolean;
     placement?: { managementCluster?: string };
     /** What the intake rendered; files only in a single read, not in a watch. */
     rendered?: {
@@ -288,6 +319,7 @@ export interface MachineryOrder {
     };
     usage?: { renderedAt?: string };
     history?: OrderPhaseTransition[];
+    capacity?: OrderCapacity;
     /** RFC 3339: when the order runs out (lifetime or auto-merge rule). */
     expiresAt?: string;
     teardown?: {
@@ -423,6 +455,15 @@ export interface MachineryOrderApi {
     input: RejectInput,
   ): Promise<MachineryOrder>;
   /**
+   * Cancels an order before its merge: the service closes its pull request,
+   * if there is one. 409 once it is merged.
+   */
+  cancelOrder(
+    id: string,
+    token: string,
+    input: CancelInput,
+  ): Promise<MachineryOrder>;
+  /**
    * Closes a Failed or Cancelled order as Dismissed. The service checks that
    * nothing of it is left and answers 409 with the reason otherwise (#368).
    */
@@ -554,6 +595,14 @@ export class MachineryOrderClient implements MachineryOrderApi {
     input: RejectInput,
   ): Promise<MachineryOrder> {
     return this.send(`/orders/${segment(id, 'order ID')}/reject`, token, input);
+  }
+
+  async cancelOrder(
+    id: string,
+    token: string,
+    input: CancelInput,
+  ): Promise<MachineryOrder> {
+    return this.send(`/orders/${segment(id, 'order ID')}/cancel`, token, input);
   }
 
   async dismissOrder(

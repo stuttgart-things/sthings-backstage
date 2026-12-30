@@ -585,6 +585,41 @@ describe('approvals (#329)', () => {
     }
   });
 
+  it('passes a cancel on to the service, with resourceVersion only', async () => {
+    const svc = await fakeOrderService({
+      'POST /api/v1/orders/ord-1/cancel': {
+        status: 200,
+        body: order('PROpen'),
+      },
+      'POST /api/v1/orders/ord-2/cancel': {
+        status: 409,
+        body: { error: 'the order is Merged' },
+      },
+    });
+    const s = await serve(new OrderServiceClient({ baseUrl: svc.url }));
+    try {
+      expect(
+        (
+          await post(`${s.url}/orders/ord-1/cancel`, {
+            resourceVersion: '5',
+            requestedBy: 'x',
+          })
+        ).status,
+      ).toBe(200);
+      const merged = await post(`${s.url}/orders/ord-2/cancel`, {});
+      expect(merged.status).toBe(409);
+      expect((await merged.json()).error).toContain('is Merged');
+      expect(svc.seen.map(x => [x.path, x.body])).toEqual([
+        ['/api/v1/orders/ord-1/cancel', { resourceVersion: '5' }],
+        ['/api/v1/orders/ord-2/cancel', {}],
+      ]);
+      expect(svc.seen[0].authorization).toBe(`Bearer ${TOKEN}`);
+    } finally {
+      s.close();
+      svc.close();
+    }
+  });
+
   it('passes a teardown on to the service (machinery-order-service ADR 0003)', async () => {
     expect(
       teardownBody({ reason: ' done ', autoMerge: true, requestedBy: 'x' }),

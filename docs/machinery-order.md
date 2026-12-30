@@ -142,6 +142,7 @@ Backstage's own token never reaches the service.
 | `GET /api/orders/orders/watch` | `GET /api/v1/orders/watch` with the same filters, every visible order (server-sent events) |
 | `POST /api/orders/orders/:id/approve` | `POST /api/v1/orders/{id}/approve`, body `{comment?, resourceVersion?}` |
 | `POST /api/orders/orders/:id/reject` | `POST /api/v1/orders/{id}/reject`, body `{reason, resourceVersion?}` (reason required) |
+| `POST /api/orders/orders/:id/cancel` | `POST /api/v1/orders/{id}/cancel`, body `{resourceVersion?}` |
 | `POST /api/orders/orders/:id/dismiss` | `POST /api/v1/orders/{id}/dismiss`, body `{resourceVersion?}` (#368) |
 | `POST /api/orders/suggest` | **claim-machinery-api** `POST /api/v1/claim-templates/suggest`, body `{intent}` (#264) |
 | `POST /api/orders/orders/:id/teardown` | `POST /api/v1/orders/{id}/teardown`, body `{reason?, resourceVersion?}` |
@@ -297,6 +298,7 @@ on (stuttgart-things#5149, Baustein B):
 | Phase | Shown as | Waiting on |
 |---|---|---|
 | Ordered, Placed | Order received | The order service |
+| WaitingForCapacity | Waiting for capacity | Free capacity in its pool: what is missing and its position; goes on by itself (machinery-order-service ADR 0010, v0.43.0+) |
 | PROpen | Waiting for approval | The platform team to merge the pull request (or the auto-merge rule), with the PR link |
 | PROpen, approved | Approved, waiting for checks | The checks of the pull request, by name; then the order service merges it. If it cannot: "Approved, but not merged" with the reason, for the platform team |
 | Merged, Applied | Approved, rolling out | Flux on `<management cluster>` |
@@ -329,6 +331,16 @@ live. It shows for every task with a link to `/orders/<id>`, and replaces the
 text titled "Order"; other texts and other tasks stay as Backstage shows them.
 Without access to the order the usual result shows. It uses the scaffolder's
 `EXPERIMENTAL_TemplateOutputsComponent`, so check it after a Backstage update.
+
+**Waiting for capacity.** While an order waits, the card shows until when it
+waits at most (`status.capacity.deadline`) and no expiry: its lifetime starts
+after the wait. "Extend" is hidden until then.
+
+**Cancel order.** An order that is not merged yet (Ordered, Placed,
+WaitingForCapacity, PROpen) has a "Cancel order" button. After a confirmation
+the card sends `POST /api/orders/orders/:id/cancel` with the `resourceVersion`
+it shows; the order service closes the pull request, if there is one, and the
+order ends `Cancelled`. Who may, and whether it still can, is its answer.
 
 **Dismiss** (#368). A Failed or Cancelled order has a "Dismiss" button. After
 a confirmation the card sends `POST /api/orders/orders/:id/dismiss` with the

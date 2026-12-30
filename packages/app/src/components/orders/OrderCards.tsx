@@ -49,6 +49,8 @@ import { formatSize, SIZES } from '../../scaffolder/vmResize/resize';
 import { isChange, isTeardown } from '../approvals/approvals';
 import { TemplateParameter } from '../../scaffolder/machineryOrder/effectiveSchema';
 import {
+  canCancel,
+  cancelAsked,
   canChange,
   canExtend,
   canTeardown,
@@ -57,6 +59,7 @@ import {
   durationText,
   expiresAtOf,
   isPlatformPart,
+  lifetimePaused,
   localTimes,
   orderIdOf,
   OrderSummary,
@@ -143,13 +146,22 @@ export function statusRows(
       lifetime.source === 'default'
         ? " (the cluster's default)"
         : ' (as ordered)';
-    if (lifetime.limit) text += `, extendable until ${time(lifetime.limit)}`;
+    const paused = lifetimePaused(order);
+    if (paused) text += ', starts after the wait';
+    if (lifetime.limit && !paused) {
+      text += `, extendable until ${time(lifetime.limit)}`;
+    }
     const n = lifetime.extensions?.length ?? 0;
     if (n) text += `, extended ${n}×`;
     rows.Lifetime = text;
   }
   const expires = expiresAtOf(order);
   if (expires) rows.Expires = `${time(expires)} (${untilText(expires)})`;
+  const deadline = order.status?.capacity?.deadline;
+  if (order.status?.phase === 'WaitingForCapacity' && deadline) {
+    rows['Waits until'] =
+      `${time(deadline)} (${untilText(deadline)}), then it is cancelled`;
+  }
   const change = order.spec?.change;
   if (change?.parameters) {
     const st = order.status?.change;
@@ -506,6 +518,92 @@ function UpdatesHint({ state }: { state: OrderState }) {
         ? 'Updates live'
         : 'Live updates unavailable, refreshing every 15 seconds'}
     </Typography>
+  );
+}
+
+/**
+ * "Cancel order" for an order before its merge: after a confirmation,
+ * `POST /api/orders/orders/:id/cancel`. The service closes the pull request,
+ * if there is one; its refusal (404, 409 once merged) is shown as it is.
+ */
+export function CancelAction({
+  order,
+  state,
+}: {
+  order: MachineryOrder;
+  state: OrderState;
+}) {
+  const api = useApi(machineryOrderApiRef);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const id = order.metadata.name;
+  if (cancelAsked(order)) {
+    return (
+      <Typography
+        variant="body2"
+        color="primary"
+        role="status"
+        style={{ marginTop: 8 }}
+      >
+        Cancel requested; the order service ends the order.
+      </Typography>
+    );
+  }
+  if (!canCancel(order) || !state.token) return null;
+  const token = state.token;
+
+  const cancel = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const updated = await api.cancelOrder(id, token, {
+        resourceVersion: order.metadata.resourceVersion,
+      });
+      if (updated?.metadata?.name) state.replace(updated);
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Box mt={1}>
+      <Button variant="outlined" onClick={() => setOpen(true)} disabled={busy}>
+        Cancel order
+      </Button>
+      {problem && (
+        <Typography
+          variant="body2"
+          color="error"
+          role="alert"
+          style={{ marginTop: 8 }}
+        >
+          {problem}
+        </Typography>
+      )}
+      <Dialog open={open} onClose={() => !busy && setOpen(false)}>
+        <DialogTitle>Cancel order {id}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            {order.status?.delivery?.pullRequest
+              ? 'Its pull request is closed and nothing is built.'
+              : 'Nothing is built.'}{' '}
+            This cannot be undone; you can order again.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)} disabled={busy}>
+            Keep order
+          </Button>
+          <Button color="primary" onClick={cancel} disabled={busy}>
+            Cancel order
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   );
 }
 
@@ -870,6 +968,7 @@ function OrderStatusContent({
       <ChangeAction order={order} state={state} />
       <ExtendAction order={order} state={state} />
       <TeardownAction order={order} state={state} />
+      <CancelAction order={order} state={state} />
       <DismissAction order={order} state={state} />
       <Timeline order={order} />
     </>
