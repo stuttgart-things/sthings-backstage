@@ -13,6 +13,7 @@
  *   POST /api/orders/orders/:id/approve  approve it (#329, #331)
  *   POST /api/orders/orders/:id/reject   reject it
  *   POST /api/orders/orders/:id/extend   extend its lifetime (machinery-order-service#30)
+ *   POST /api/orders/suggest             a suggestion for free text (#264)
  *
  * `fetchApi` sends the Backstage token in Authorization; the user's
  * ZITADEL access token goes in `X-Order-Token` and is passed per call, so
@@ -355,7 +356,31 @@ export interface WatchOrderOptions {
   onEvent: (event: OrderWatchEvent) => void;
 }
 
+/**
+ * `POST /api/orders/suggest` (#264): what claim-machinery-api makes of a
+ * description. Its values passed the rules of an order; nothing is ordered.
+ */
+export interface OrderSuggestion {
+  /** '' when no template fits; then see `questions`. */
+  template: string;
+  parameters: Record<string, unknown>;
+  /** Where each value comes from, by parameter. */
+  provenance?: Record<
+    string,
+    { source: 'said' | 'default' | 'assumed' | string; why?: string }
+  >;
+  /** Required parameters the text says nothing (allowed) about. */
+  missing?: string[];
+  questions?: string[];
+  /** Other templates that may fit. */
+  alternatives?: string[];
+  /** Quotes of the text the template has no parameter for. */
+  notCovered?: string[];
+}
+
 export interface MachineryOrderApi {
+  /** A suggested template and values for a description (#264). */
+  suggest(intent: string, token: string): Promise<OrderSuggestion>;
   /** The catalog the user may order from. */
   listTemplates(token: string): Promise<CatalogTemplateList>;
   /** One template with the user's effective schema. */
@@ -458,6 +483,10 @@ export class MachineryOrderClient implements MachineryOrderApi {
   constructor(options: { discoveryApi: DiscoveryApi; fetchApi: FetchApi }) {
     this.discoveryApi = options.discoveryApi;
     this.fetchApi = options.fetchApi;
+  }
+
+  suggest(intent: string, token: string): Promise<OrderSuggestion> {
+    return this.send('/suggest', token, { intent });
   }
 
   listTemplates(token: string): Promise<CatalogTemplateList> {

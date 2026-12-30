@@ -7,6 +7,8 @@ import { filterBlock, splitBlocks } from './sse';
 export interface OrdersRouterOptions {
   /** Undefined when machineryOrder.baseUrl is not configured: every route 503s. */
   client?: OrderServiceClient;
+  /** claim-machinery-api; undefined: /suggest answers 503 (#264). */
+  suggestClient?: OrderServiceClient;
   logger: LoggerService;
   /** Rejects callers that are not signed-in users (throws). */
   requireUser: (req: express.Request) => Promise<unknown>;
@@ -32,6 +34,21 @@ const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
  */
 const LIST_QUERY = ['approvable', 'mine', 'phase', 'cluster', 'all'] as const;
 const QUERY_VALUE = /^[A-Za-z0-9-]{1,63}$/;
+
+/** Longest free text claim-machinery-api takes (#264). */
+export const MAX_INTENT = 2000;
+
+/** The body of a suggestion: only the free text. Or why not (400). */
+export function suggestBody(
+  body: unknown,
+): { body: { intent: string } } | { error: string } {
+  const intent = (body as { intent?: unknown } | undefined)?.intent;
+  if (typeof intent !== 'string' || !intent.trim())
+    return { error: 'intent is required' };
+  if (intent.trim().length > MAX_INTENT)
+    return { error: `intent: at most ${MAX_INTENT} characters` };
+  return { body: { intent: intent.trim() } };
+}
 
 /**
  * The body of a dismiss for the service: only `resourceVersion` (the order
@@ -249,6 +266,9 @@ export function teardownBody(
  *                             reason?, resourceVersion?}, machinery-order-service#67)
  *   POST /orders/:id/teardown ask for the removal of what it built ({reason?,
  *                             resourceVersion?}, machinery-order-service ADR 0003)
+ *   POST /suggest             a suggested template and values for free text
+ *                             ({intent}); goes to claim-machinery-api, orders
+ *                             nothing (#264)
  *
  * Backstage decides nothing itself: who may approve, and whether the order
  * still can be, is the order service's answer (403, 409), passed through
@@ -262,7 +282,7 @@ export function teardownBody(
 export function createOrdersRouter(
   options: OrdersRouterOptions,
 ): express.Router {
-  const { client, logger, requireUser } = options;
+  const { client, suggestClient, logger, requireUser } = options;
   const router = Router();
 
   /**
@@ -274,18 +294,18 @@ export function createOrdersRouter(
     req: express.Request,
     res: express.Response,
     param?: { name: string; pattern: RegExp },
+    target: { client?: OrderServiceClient; unset: string } = {
+      client,
+      unset: 'the order service is not configured (machineryOrder.baseUrl)',
+    },
   ): Promise<{ client: OrderServiceClient; token: string } | undefined> => {
     await requireUser(req);
     if (param && !param.pattern.test(req.params[param.name] ?? '')) {
       error(res, 400, `invalid ${param.name}`);
       return undefined;
     }
-    if (!client) {
-      error(
-        res,
-        503,
-        'the order service is not configured (machineryOrder.baseUrl)',
-      );
+    if (!target.client) {
+      error(res, 503, target.unset);
       return undefined;
     }
     const token = req.header(ORDER_TOKEN_HEADER);
@@ -297,7 +317,7 @@ export function createOrdersRouter(
       );
       return undefined;
     }
-    return { client, token };
+    return { client: target.client, token };
   };
 
   const forward =
@@ -424,6 +444,31 @@ export function createOrdersRouter(
   // Opens a delete-claim pull request; whether it may start is the service's
   // answer (404 for an order the user may not see, 409 while a change runs).
   router.post('/orders/:id/teardown', json, decide('teardown', teardownBody));
+
+  // The text may hold names: neither it nor the answer is logged.
+  router.post('/suggest', json, async (req, res) => {
+    const ok = await prepare(req, res, undefined, {
+      client: suggestClient,
+      unset: 'suggestions are not configured (machineryOrder.suggest.baseUrl)',
+    });
+    if (!ok) return;
+    const body = suggestBody(req.body);
+    if ('error' in body) {
+      error(res, 400, body.error);
+      return;
+    }
+    try {
+      const r = await ok.client.call(
+        '/api/v1/claim-templates/suggest',
+        ok.token,
+        { method: 'POST', body: body.body },
+      );
+      res.status(r.status).json(r.body ?? {});
+    } catch (e) {
+      logger.warn(`suggest: ${(e as Error).message}`);
+      error(res, 502, 'suggestions are not reachable');
+    }
+  });
 
   /**
    * The order's changes as server-sent events: `event: order` with the

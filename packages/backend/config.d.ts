@@ -73,5 +73,13 @@ export interface Config {
      * @visibility frontend
      */
     uiUrl?: string;
+    /** Suggestions from free text (#264). */
+    suggest?: {
+      /**
+       * Base URL of claim-machinery-api (v0.54.0+) with suggestions turned
+       * on. It must accept the same user token as the order service.
+       */
+      baseUrl?: string;
+    };
   };
 }

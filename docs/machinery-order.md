@@ -30,6 +30,9 @@ machineryOrder:
   baseUrl: ${MACHINERY_ORDER_URL}        # unset = off
   uiUrl: ${MACHINERY_ORDER_UI_URL}       # links to the order page; unset = no links
   zitadelProjectId: ${MACHINERY_ORDER_ZITADEL_PROJECT_ID}  # frontend: token audience
+  suggest:                               # both unset = no suggestions
+    baseUrl: https://claim-machinery-api.example.com  # backend only
+    orderTemplate: default/order-from-catalog         # frontend: the form it opens
 ```
 
 `baseUrl` is backend-only. `zitadelProjectId` is visible to the frontend: the
@@ -140,6 +143,7 @@ Backstage's own token never reaches the service.
 | `POST /api/orders/orders/:id/approve` | `POST /api/v1/orders/{id}/approve`, body `{comment?, resourceVersion?}` |
 | `POST /api/orders/orders/:id/reject` | `POST /api/v1/orders/{id}/reject`, body `{reason, resourceVersion?}` (reason required) |
 | `POST /api/orders/orders/:id/dismiss` | `POST /api/v1/orders/{id}/dismiss`, body `{resourceVersion?}` (#368) |
+| `POST /api/orders/suggest` | **claim-machinery-api** `POST /api/v1/claim-templates/suggest`, body `{intent}` (#264) |
 | `POST /api/orders/orders/:id/teardown` | `POST /api/v1/orders/{id}/teardown`, body `{reason?, resourceVersion?}` |
 
 Status and body of the service are passed through, so a field can show 400
@@ -227,6 +231,29 @@ The two 503s are told apart by the body: Backstage's own says `the order
 service is not configured`. The service's message of a 502 or an unexpected
 error is not shown, as it may name internal hosts; it stays in
 `serviceMessage`. A name or ID of `''`, `.` or `..` is refused before the call.
+
+## Describe what you need (`/offerings`, #264)
+
+Code: `packages/app/src/components/offerings/SuggestOrder.tsx`. Shown when
+`machineryOrder.suggest.orderTemplate` is set.
+
+The user describes in their own words what they need. claim-machinery-api
+(v0.54.0+, `SUGGEST_LLM_*` set) suggests a template and values, with the
+user's own token and only from templates they may order. The box shows the
+values and where each came from, what is still missing, open questions and
+other templates that may fit. **Open the form** opens the order form with the
+values filled in; the text goes into the reason. The user checks and submits as
+always: a suggestion orders nothing.
+
+"No field for" lists what the text asks for and the template has no parameter
+for. It does not mean the platform cannot do it: databases are backed up
+without a field for it.
+
+The text goes to the language model that claim-machinery-api is set up with.
+Neither Backstage nor the API logs it.
+
+Without a suggestion (language model unavailable, busy) the box links to the
+form.
 
 ## Approvals page (`/approvals`, #331)
 

@@ -523,6 +523,15 @@ function parseNumber(text: string): unknown {
 const valueOwners = new Map<string, { template: string; filled: string[] }>();
 
 /**
+ * Forgets what earlier values were made for. Call it before opening the
+ * form with prefilled values in the same session: otherwise values for
+ * another template than the last one count as left over and are dropped.
+ */
+export function forgetValueOwners() {
+  valueOwners.clear();
+}
+
+/**
  * Refuses the step while a parameter is invalid. Reads the template's
  * effective schema again (the validator cannot see the field's state) and
  * judges the value as the field does; a read that fails refuses the step
