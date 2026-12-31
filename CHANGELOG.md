@@ -1,3 +1,10 @@
+# [1.76.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.75.0...v1.76.0) (2026-12-31)
+
+
+### Features
+
+* **orders:** views for my own, my teams' and all orders ([#401](https://github.com/stuttgart-things/sthings-backstage/issues/401)) ([039274c](https://github.com/stuttgart-things/sthings-backstage/commit/039274cfd21fddca99d7c3430ba0e8023492b963))
+
 # [1.75.0](https://github.com/stuttgart-things/sthings-backstage/compare/v1.74.0...v1.75.0) (2026-12-30)
 
 
