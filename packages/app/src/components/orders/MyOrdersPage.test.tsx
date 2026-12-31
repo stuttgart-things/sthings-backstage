@@ -105,12 +105,13 @@ describe('MyOrdersPage (machinery-order-service#117)', () => {
   it('shows every order the user may see on request', async () => {
     const api = await render({});
     await screen.findByText('ord-1');
-    fireEvent.click(screen.getByLabelText('All I may see'));
+    fireEvent.click(screen.getByRole('tab', { name: 'All I may see' }));
     await waitFor(() =>
       expect(api.listOrders).toHaveBeenLastCalledWith(TOKEN, {}),
     );
     fireEvent.click(screen.getByLabelText('Show closed'));
-    expect(await screen.findAllByText('mcfly')).toHaveLength(2);
+    // For and By of both orders
+    expect(await screen.findAllByText('mcfly')).toHaveLength(4);
   });
 
   it('names the orders, and hides closed ones until asked', async () => {
@@ -181,12 +182,54 @@ describe('MyOrdersPage (machinery-order-service#117)', () => {
       '/orders?template=micro-vm',
     );
     await screen.findByText('ord-micro');
-    fireEvent.click(screen.getByLabelText('All I may see'));
+    fireEvent.click(screen.getByRole('tab', { name: 'All I may see' }));
     await waitFor(() =>
       expect(api.listOrders).toHaveBeenLastCalledWith(TOKEN, {}),
     );
     expect(await screen.findByText('ord-micro')).toBeInTheDocument();
     expect(screen.queryByText('ord-vm')).not.toBeInTheDocument();
+  });
+
+  it("shows the teams' orders, with whom each is for and by", async () => {
+    const team = order('ord-t', {
+      spec: {
+        template: 'postgres-db',
+        requestedBy: 'user:default/doc',
+        parameters: { name: 'db', owner: 'group:default/time-travel' },
+      },
+    });
+    const api = await render({
+      listOrders: jest.fn(async (_t, q) => ({ items: q?.team ? [team] : [] })),
+    });
+    await screen.findByText(/No orders yet/);
+    fireEvent.click(screen.getByRole('tab', { name: 'My teams' }));
+    const row = (await screen.findByText('db')).closest('tr')!;
+    expect(api.listOrders).toHaveBeenLastCalledWith(TOKEN, { team: true });
+    expect(within(row).getByText('Team time-travel')).toBeInTheDocument();
+    expect(within(row).getByText('doc')).toBeInTheDocument();
+  });
+
+  it('opens a view from the link and keeps it with the template', async () => {
+    const api = await render(
+      { listOrders: mixed() },
+      '/orders?view=team&template=micro-vm',
+    );
+    await screen.findByText('ord-micro');
+    fireEvent.click(screen.getByLabelText('Show orders of every template'));
+    await screen.findByText('ord-vm');
+    expect(api.listOrders).toHaveBeenLastCalledWith(TOKEN, { team: true });
+    expect(screen.getByRole('tab', { name: 'My teams' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('says how to order for a team when there is nothing', async () => {
+    await render(
+      { listOrders: jest.fn(async () => ({ items: [] })) },
+      '/orders?view=team',
+    );
+    expect(await screen.findByText(/Ordered For/)).toBeInTheDocument();
   });
 
   it('names the template when it has no orders', async () => {

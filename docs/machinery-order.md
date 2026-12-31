@@ -138,7 +138,7 @@ Backstage's own token never reaches the service.
 | `GET /api/orders/orders/:id` | `GET /api/v1/orders/{id}` |
 | `GET /api/orders/orders/:id/usage` | `GET /api/v1/orders/{id}/usage` (404 while the order is not Ready) |
 | `GET /api/orders/orders/:id/watch` | `GET /api/v1/orders/watch`, filtered to this order (server-sent events) |
-| `GET /api/orders/orders` | `GET /api/v1/orders`; passes on `approvable`, `mine`, `phase`, `cluster`, `all` (#329) |
+| `GET /api/orders/orders` | `GET /api/v1/orders`; passes on `approvable`, `mine`, `team`, `phase`, `cluster`, `all` (#329) |
 | `GET /api/orders/orders/watch` | `GET /api/v1/orders/watch` with the same filters, every visible order (server-sent events) |
 | `POST /api/orders/orders/:id/approve` | `POST /api/v1/orders/{id}/approve`, body `{comment?, resourceVersion?}` |
 | `POST /api/orders/orders/:id/reject` | `POST /api/v1/orders/{id}/reject`, body `{reason, resourceVersion?}` (reason required) |

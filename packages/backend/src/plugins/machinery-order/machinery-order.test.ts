@@ -359,6 +359,7 @@ describe('approvals (#329)', () => {
     expect(listQuery({ mine: 'true', phase: 'PROpen', foo: 'x' })).toBe(
       '?mine=true&phase=PROpen',
     );
+    expect(listQuery({ team: 'true' })).toBe('?team=true');
     expect(listQuery({})).toBe('');
     expect(listQuery({ phase: 'a&b' })).toBeUndefined();
     expect(listQuery({ phase: ['a', 'b'] as any })).toBeUndefined();

@@ -32,7 +32,14 @@ const ORDER_ID = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
  * on (sthings-backstage#329); any other is dropped. Values are phases,
  * cluster names or `true`.
  */
-const LIST_QUERY = ['approvable', 'mine', 'phase', 'cluster', 'all'] as const;
+const LIST_QUERY = [
+  'approvable',
+  'mine',
+  'team',
+  'phase',
+  'cluster',
+  'all',
+] as const;
 const QUERY_VALUE = /^[A-Za-z0-9-]{1,63}$/;
 
 /** Longest free text claim-machinery-api takes (#264). */
