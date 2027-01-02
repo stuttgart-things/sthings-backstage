@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   stage:
-    uses: stuttgart-things/github-workflow-templates/.github/workflows/call-stage-image.yaml@27ec1fc04fac8e0e7fcc1c57094575fa1ca34eec # v2.2.0
+    uses: stuttgart-things/github-workflow-templates/.github/workflows/call-stage-image.yaml@cfb3016e23f3955d990d27bf42659fc94dd2749f # v3.1.0
     with:
       # main builds are on ghcr.io, branch builds on ttl.sh (for an hour).
       source-image: >-
