@@ -125,43 +125,47 @@ jobs:
       VERSION: ${{ needs.release.outputs.new_release_version }}
 
     steps:
-      - name: Copy build image to the release tag
-        uses: dagger/dagger-for-github@v8.4.1
-        with:
-          version: 0.21.12
-          module: github.com/stuttgart-things/dagger/crane@v0.136.0
-          call: >-
-            copy
-            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ env.SOURCE_SHA }}
-            --target ghcr.io/stuttgart-things/sthings-backstage:v${{ env.VERSION }}
-            --target-registry ghcr.io
-            --target-username ${{ github.actor }}
-            --target-password env:REGISTRY_PASSWORD
-          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+      - name: Install Dagger
+        shell: bash
         env:
+          DAGGER_VERSION: "1.0.1"
+        run: |
+          curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR="$RUNNER_TEMP/bin" DAGGER_VERSION="$DAGGER_VERSION" sh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Copy build image to the release tag
+        shell: bash
+        env:
+          DAGGER_CLOUD_TOKEN: ${{ secrets.DAGGER_CLOUD_TOKEN }}
           # ghcr validates the basic-auth username, so it must be a real
           # account (passed inline via --target-username), not an env: ref —
           # the crane module only resolves env: for the password Secret.
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dagger --progress plain call -m github.com/stuttgart-things/dagger/crane@v1.1.0 \
+            copy \
+            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ env.SOURCE_SHA }} \
+            --target ghcr.io/stuttgart-things/sthings-backstage:v${{ env.VERSION }} \
+            --target-registry ghcr.io \
+            --target-username ${{ github.actor }} \
+            --target-password env://REGISTRY_PASSWORD
 
       - name: Copy build image to latest
-        uses: dagger/dagger-for-github@v8.4.1
-        with:
-          version: 0.21.12
-          module: github.com/stuttgart-things/dagger/crane@v0.136.0
-          call: >-
-            copy
-            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ env.SOURCE_SHA }}
-            --target ghcr.io/stuttgart-things/sthings-backstage:latest
-            --target-registry ghcr.io
-            --target-username ${{ github.actor }}
-            --target-password env:REGISTRY_PASSWORD
-          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+        shell: bash
         env:
+          DAGGER_CLOUD_TOKEN: ${{ secrets.DAGGER_CLOUD_TOKEN }}
           # ghcr validates the basic-auth username, so it must be a real
           # account (passed inline via --target-username), not an env: ref —
           # the crane module only resolves env: for the password Secret.
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dagger --progress plain call -m github.com/stuttgart-things/dagger/crane@v1.1.0 \
+            copy \
+            --source ghcr.io/stuttgart-things/sthings-backstage:build-${{ env.SOURCE_SHA }} \
+            --target ghcr.io/stuttgart-things/sthings-backstage:latest \
+            --target-registry ghcr.io \
+            --target-username ${{ github.actor }} \
+            --target-password env://REGISTRY_PASSWORD
 
       - name: Summary
         run: |
